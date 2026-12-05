@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "mock-api": "node dev-mock/server.mjs",
-    "dev:mock": "VITE_AUTH_MODE=mock VITE_API_BASE_URL=http://localhost:5000 vite"
+    "dev:mock": "vite --mode mock"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.1.0",

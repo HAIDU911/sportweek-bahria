@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, buildUrl, configureApi, fieldError, newIdempotencyKey } from './api';
+import { ApiError, api, buildUrl, configureApi, fieldError, getActiveRole, newIdempotencyKey, setActiveRole } from './api';
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
@@ -51,6 +51,19 @@ describe('api client', () => {
   it('reads the filename from Content-Disposition for CSV downloads', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('a,b', { status: 200, headers: { 'Content-Disposition': 'attachment; filename="users-2026.csv"' } }));
     const d = await api.download('/api/admin/exports/users', {}); expect(d.filename).toBe('users-2026.csv'); expect(await d.blob.text()).toBe('a,b');
+  });
+
+  it('sends the chosen active role (server re-verifies it) only when one is set, and never on public calls', async () => {
+    const f = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => json(200, {}));
+    setActiveRole('Scorer'); expect(getActiveRole()).toBe('Scorer'); await api.get('/api/me'); await api.publicGet('/api/public/sports');
+    expect((f.mock.calls[0][1]!.headers as Record<string, string>)['X-Active-Role']).toBe('Scorer');
+    expect((f.mock.calls[1][1]!.headers as Record<string, string>)['X-Active-Role']).toBeUndefined();
+    setActiveRole(null); await api.get('/api/me'); expect((f.mock.calls[2][1]!.headers as Record<string, string>)['X-Active-Role']).toBeUndefined();
+  });
+
+  it('remembers which URL it could not reach, for the developer hint', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const e = await api.get('/api/public/home').catch((x) => x) as ApiError; expect(e.isNetwork).toBe(true); expect(e.url).toMatch(/^https?:\/\//);
   });
 
   it('generates unique 32-char idempotency keys', () => {

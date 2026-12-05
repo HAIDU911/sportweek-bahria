@@ -6,6 +6,9 @@ do $$ begin
   end if;
 end $$;
 
+-- Always (re)set the password so re-running this script can never leave a stale one behind.
+alter role sportsweek_api with login password 'CHANGE_ME_BEFORE_APPLYING';
+
 grant usage on schema public to sportsweek_api;
 grant select, insert, update on public.profiles, public.teams, public.team_players, public.fixtures,
       public.notifications, public.email_outbox to sportsweek_api;

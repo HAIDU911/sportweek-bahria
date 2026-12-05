@@ -5,8 +5,8 @@ import { Check, Play, Plus, RefreshCw, Shuffle, X } from 'lucide-react';
 import { Btn, Chips, DataState, Dialog, Drawer, EmptyState, ErrorState, Field, Pager, SkeletonList, StatusBadge, Tabs, useDebounced, useToast } from '../components/ui';
 import { api, ApiError, fieldError } from '../lib/api';
 import { fmtDateTime, isFinished, localToUtcIso, relativeTime, roundLabel } from '../lib/format';
-import { useAction, useOpsFixtures, useOpsTeams, useOpsTournaments, useSports } from '../lib/hooks';
-import type { OpsFixture, OpsTournament, RegenerationPreview, TeamDetail, TeamSummary, TournamentStatus, WithdrawResult } from '../lib/types';
+import { useAction, useOpsFixtures, useOpsSports, useOpsTeams, useOpsTournaments, useSports } from '../lib/hooks';
+import type { OpsFixture, OpsTournament, RegenerationPreview, SportAdmin, TeamDetail, TeamSummary, TournamentStatus, WithdrawResult } from '../lib/types';
 
 const Head = ({ eyebrow, title, children }: { eyebrow: string; title: string; children?: React.ReactNode }) =>
   <div className="ws-top"><div><div className="eyebrow" style={{ marginBottom: 8 }}>{eyebrow}</div><h2>{title}</h2></div><div className="row">{children}</div></div>;
@@ -19,6 +19,8 @@ const nextStatus: Partial<Record<TournamentStatus, { to: TournamentStatus; label
 
 export function OpsTournaments() {
   const q = useOpsTournaments(); const toast = useToast(); const [create, setCreate] = useState(false);
+  const [del, setDel] = useState<OpsTournament | null>(null);
+  const remove = useAction((id: string) => api.post(`/api/ops/tournaments/${id}/delete`), [['ops-tournaments'], ['tournaments']]);
   const status = useAction((b: { id: string; status: TournamentStatus }) => api.post(`/api/ops/tournaments/${b.id}/status`, { status: b.status }), [['ops-tournaments'], ['tournaments']]);
   return (
     <>
@@ -31,11 +33,15 @@ export function OpsTournaments() {
             <div className="row" style={{ gap: 18, fontSize: 14 }}><span><b className="mono">{t.approvedTeams}</b>{t.teamLimit ? `/${t.teamLimit}` : ''} approved</span><span><b className="mono">{t.pendingTeams}</b> pending</span><span><b className="mono">{t.fixturesResolved}/{t.fixturesTotal}</b> matches</span></div>
             <div className="row">
               <Link className="btn" to={`/ops/tournaments/${t.id}`}>Manage</Link>
+              {t.status === 'Draft' && t.approvedTeams + t.pendingTeams === 0 && <Btn variant="danger" onClick={() => setDel(t)}>Delete draft</Btn>}
               {(nextStatus[t.status] ?? []).map((n) => <Btn key={n.to} variant="ghost" loading={status.isPending && status.variables?.id === t.id} onClick={() => status.mutate({ id: t.id, status: n.to }, { onSuccess: () => toast.ok(`${t.name}: ${n.label.toLowerCase()} done`), onError: toast.error })}>{n.label}</Btn>)}
             </div>
           </div>))}</div>}
       </DataState>
       {create && <CreateTournament onClose={() => setCreate(false)} />}
+      {del && <Dialog title={`Delete “${del.name}”?`} onClose={() => setDel(null)} footer={<><Btn variant="ghost" onClick={() => setDel(null)}>Keep</Btn>
+        <Btn variant="danger" loading={remove.isPending} onClick={() => remove.mutate(del.id, { onSuccess: () => { toast.ok('Draft deleted'); setDel(null); }, onError: toast.error })}>Delete draft</Btn></>}>
+        <p>Only an unused draft can be deleted. Anything with teams or fixtures is history — use Cancel instead.</p></Dialog>}
     </>
   );
 }
@@ -194,5 +200,44 @@ function Regen({ id }: { id: string }) {
         <div className="card" style={{ gridColumn: '1 / -1' }}><p>{prev.canConfirm ? <>This will replace all unplayed fixtures with <b>{prev.newFixtures}</b> new ones.</> : prev.reason}</p>
           <Btn disabled={!prev.canConfirm} loading={confirm.isPending} style={{ marginTop: 12 }} onClick={() => confirm.mutate(undefined, { onSuccess: (n) => { toast.ok(`Regenerated ${n} fixtures`); setPrev(null); }, onError: toast.error })}>Confirm regeneration</Btn></div></div>}
     </div>
+  );
+}
+
+export function OpsSports() {
+  const q = useOpsSports(); const toast = useToast(); const [edit, setEdit] = useState<SportAdmin | 'new' | null>(null); const [del, setDel] = useState<SportAdmin | null>(null);
+  const toggle = useAction((s: SportAdmin) => api.post(`/api/ops/sports/${s.id}`, { name: s.name, description: s.description, minPlayers: s.minPlayers, maxPlayers: s.maxPlayers, isActive: !s.isActive }), [['ops-sports'], ['sports'], ['home']]);
+  const remove = useAction((id: string) => api.post(`/api/ops/sports/${id}/delete`), [['ops-sports'], ['sports'], ['home']]);
+  return (
+    <>
+      <Head eyebrow="Operator desk" title="Sports"><Btn onClick={() => setEdit('new')}><Plus size={14} />New sport</Btn></Head>
+      <div className="banner info" style={{ marginBottom: 16 }}>Sports are the catalog tournaments are created from. A sport with tournaments can’t be deleted — deactivate it to hide it from the public site.</div>
+      <DataState q={q} isEmpty={(d) => d.length === 0} empty={<EmptyState title="No sports yet" action={<Btn onClick={() => setEdit('new')}>Add your first sport</Btn>}>Add the sports your event runs, then create tournaments for them.</EmptyState>}>
+        {(d) => <div className="table-wrap"><table className="t cards"><thead><tr><th>Sport</th><th>Roster</th><th>Tournaments</th><th>Active teams</th><th>Visibility</th><th>Actions</th></tr></thead><tbody>
+          {d.map((s) => <tr key={s.id}><td data-label="Sport"><strong>{s.name}</strong><div className="muted" style={{ fontSize: 12 }}>{s.description}</div></td><td data-label="Roster" className="mono">{s.minPlayers}–{s.maxPlayers}</td><td data-label="Tournaments" className="mono">{s.tournamentCount}</td><td data-label="Active teams" className="mono">{s.teamCount}</td>
+            <td data-label="Visibility">{s.isActive ? <span className="badge approved">Public</span> : <span className="badge withdrawn">Hidden</span>}</td>
+            <td data-label="Actions"><div className="row" style={{ gap: 6 }}><Btn size="sm" variant="ghost" onClick={() => setEdit(s)}>Edit</Btn>
+              <Btn size="sm" variant="ghost" loading={toggle.isPending && toggle.variables?.id === s.id} onClick={() => toggle.mutate(s, { onSuccess: () => toast.ok(s.isActive ? 'Sport hidden' : 'Sport visible'), onError: toast.error })}>{s.isActive ? 'Deactivate' : 'Activate'}</Btn>
+              <Btn size="sm" variant="danger" disabled={s.tournamentCount > 0} title={s.tournamentCount > 0 ? 'In use — deactivate instead' : undefined} onClick={() => setDel(s)}>Delete</Btn></div></td></tr>)}</tbody></table></div>}
+      </DataState>
+      {edit && <SportDialog sport={edit === 'new' ? null : edit} onClose={() => setEdit(null)} />}
+      {del && <Dialog title={`Delete ${del.name}?`} onClose={() => setDel(null)} footer={<><Btn variant="ghost" onClick={() => setDel(null)}>Keep</Btn>
+        <Btn variant="danger" loading={remove.isPending} onClick={() => remove.mutate(del.id, { onSuccess: () => { toast.ok('Sport deleted'); setDel(null); }, onError: toast.error })}>Delete</Btn></>}><p>This permanently removes the sport. It has no tournaments, so no history is lost.</p></Dialog>}
+    </>
+  );
+}
+
+function SportDialog({ sport, onClose }: { sport: SportAdmin | null; onClose: () => void }) {
+  const toast = useToast(); const [f, setF] = useState({ name: sport?.name ?? '', description: sport?.description ?? '', min: String(sport?.minPlayers ?? 5), max: String(sport?.maxPlayers ?? 10), active: sport?.isActive ?? true }); const [err, setErr] = useState<unknown>(null);
+  const locked = (sport?.teamCount ?? 0) > 0;
+  const m = useAction(() => api.post(sport ? `/api/ops/sports/${sport.id}` : '/api/ops/sports', { name: f.name, description: f.description || null, minPlayers: Number(f.min), maxPlayers: Number(f.max), isActive: f.active }), [['ops-sports'], ['sports'], ['home']]);
+  return (
+    <Dialog title={sport ? `Edit ${sport.name}` : 'New sport'} onClose={onClose} footer={<><Btn variant="ghost" onClick={onClose}>Cancel</Btn><Btn loading={m.isPending} onClick={() => m.mutate(undefined, { onSuccess: () => { toast.ok(sport ? 'Sport updated' : 'Sport created'); onClose(); }, onError: setErr })}>{sport ? 'Save' : 'Create sport'}</Btn></>}>
+      {err instanceof ApiError && !err.fieldErrors && <div className="banner warn" role="alert">{err.message}</div>}
+      <Field label="Name" error={fieldError(err, 'name')}>{(p) => <input {...p} className="input" maxLength={40} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />}</Field>
+      <Field label="Description" error={fieldError(err, 'description')}>{(p) => <input {...p} className="input" maxLength={200} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />}</Field>
+      <div className="grid g2"><Field label="Min players" error={fieldError(err, 'minPlayers')} help={locked ? 'Locked while teams are registered' : undefined}>{(p) => <input {...p} type="number" min={1} max={30} disabled={locked} className="input" value={f.min} onChange={(e) => setF({ ...f, min: e.target.value })} />}</Field>
+        <Field label="Max players" error={fieldError(err, 'maxPlayers')}>{(p) => <input {...p} type="number" min={1} max={30} disabled={locked} className="input" value={f.max} onChange={(e) => setF({ ...f, max: e.target.value })} />}</Field></div>
+      <label className="row" style={{ cursor: 'pointer' }}><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Visible on the public site</label>
+    </Dialog>
   );
 }

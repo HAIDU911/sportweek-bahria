@@ -1,14 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { api, ApiError, configureApi } from './api';
+import { api, ApiError, configureApi, getActiveRole, setActiveRole } from './api';
 import { config, isMock } from './config';
 import type { CurrentUser, Role } from './types';
 
 type Status = 'loading' | 'anon' | 'authed' | 'rejected';
 interface AuthCtx {
   status: Status; user: CurrentUser | null; message: string | null; sessionExpired: boolean;
-  signInWithGoogle: () => Promise<void>; mockSignIn: (role: 'captain' | 'scorer' | 'admin') => void; signOut: () => Promise<void>;
-  dismissExpired: () => void; configured: boolean;
+  signInWithGoogle: () => Promise<void>; mockSignIn: (role: 'captain' | 'scorer' | 'admin' | 'stakeholder' | 'dual') => void; signOut: () => Promise<void>;
+  dismissExpired: () => void; configured: boolean; switchRole: (role: Role) => Promise<void>;
 }
 const Ctx = createContext<AuthCtx | null>(null);
 const MOCK_KEY = 'sw_mock_token';
@@ -22,7 +22,7 @@ function client(): SupabaseClient | null {
 }
 
 export function homeFor(role: Role): string {
-  return role === 'Admin' ? '/workspace/dashboard' : role === 'Scorer' ? '/ops' : role === 'Captain' ? '/captain' : '/'; // Stakeholder: public scoreboard until a stakeholder dashboard exists
+  return role === 'Admin' ? '/workspace/dashboard' : role === 'Scorer' ? '/ops' : role === 'Captain' ? '/captain' : '/insights';
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -35,6 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loadProfile = useCallback(async () => {
     try {
       const me = await api.get<CurrentUser>('/api/me');
+      const stored = getActiveRole(); if (stored && !me.allowedRoles.includes(stored as Role)) setActiveRole(null);   // stale choice: server already fell back to the primary role
       setUser(me); setStatus('authed'); setMessage(null);
     } catch (e) {
       if (e instanceof ApiError && e.status === 403) { setUser(null); setStatus('rejected'); setMessage(e.message); }
@@ -66,6 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthCtx>(() => ({
     status, user, message, sessionExpired, configured: isMock || client() !== null,
     dismissExpired: () => setExpired(false),
+    switchRole: async (role) => { setActiveRole(role); await loadProfile(); },
     signInWithGoogle: async () => {
       const sb = client();
       if (!sb) { setMessage('Google sign-in is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.'); return; }
@@ -74,7 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     mockSignIn: (role) => { localStorage.setItem(MOCK_KEY, `mock-${role}`); tokenRef.current = `mock-${role}`; setStatus('loading'); void loadProfile(); },
     signOut: async () => {
-      tokenRef.current = null; setUser(null); setStatus('anon');
+      tokenRef.current = null; setUser(null); setStatus('anon'); setActiveRole(null);
       if (isMock) localStorage.removeItem(MOCK_KEY); else await client()?.auth.signOut();
     },
   }), [status, user, message, sessionExpired, loadProfile]);

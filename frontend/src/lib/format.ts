@@ -45,3 +45,12 @@ export function localToUtcIso(local: string): string {
   const offset = campus.getTime() - utcWall.getTime();
   return new Date(asUtc - offset).toISOString();
 }
+
+const ymd = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(d);   // YYYY-MM-DD in campus time
+
+/** "Today" / "Tomorrow" / "Fri 28 Nov" — judged in campus time, not the viewer's. */
+export function dayLabel(iso: string | null, nowMs = Date.now()): string {
+  if (!iso) return 'Unscheduled';
+  const d = new Date(iso); const today = ymd(new Date(nowMs)); const tomorrow = ymd(new Date(nowMs + 86_400_000));
+  const k = ymd(d); return k === today ? 'Today' : k === tomorrow ? 'Tomorrow' : fmtDay(iso);
+}

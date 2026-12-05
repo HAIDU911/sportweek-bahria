@@ -10,7 +10,7 @@ public sealed record IdentityClaims(Guid Subject, string? Email, bool EmailVerif
 
 public enum ProvisionOutcome { Ok, NoEmail, DomainNotAllowed, AccountConflict, Inactive }
 
-public sealed record ProvisionResult(ProvisionOutcome Outcome, ProfileSnapshot? Profile);
+public sealed record ProvisionResult(ProvisionOutcome Outcome, ProfileSnapshot? Profile, IReadOnlyList<UserRole>? AllowedRoles = null);
 
 /// <summary>
 /// Maps a validated Google/Supabase identity to a server-owned profile + role.
@@ -32,8 +32,9 @@ public sealed class IdentityProvisioningService
         ArgumentNullException.ThrowIfNull(c);
         if (string.IsNullOrWhiteSpace(c.Email)) return new(ProvisionOutcome.NoEmail, null);
 
-        var assignment = c.EmailVerified ? _roles.Resolve(c.Email) : new RoleAssignment(UserRole.Captain, "unverified:captain");
-        if (assignment.Role == UserRole.Captain && !_domains.IsAllowed(c.Email))
+        IReadOnlyList<RoleAssignment> all = c.EmailVerified ? _roles.ResolveAll(c.Email) : [new RoleAssignment(UserRole.Captain, "unverified:captain")];
+        var assignment = all[0];   // primary role is stored on the profile
+        if (all.All(a => a.Role == UserRole.Captain) && !_domains.IsAllowed(c.Email))
             return new(ProvisionOutcome.DomainNotAllowed, null);
 
         var name = string.IsNullOrWhiteSpace(c.DisplayName) ? c.Email.Split('@')[0] : c.DisplayName.Trim();
@@ -52,6 +53,7 @@ public sealed class IdentityProvisioningService
             await _audit.WriteAsync(new AuditEntry(p.Id, "auth.role_changed", "profile", p.Id.ToString(), "success", correlationId, ip,
                 JsonSerializer.Serialize(new { from = prev.ToString(), to = p.Role.ToString(), source = assignment.Source })), ct);
 
-        return p.IsActive ? new(ProvisionOutcome.Ok, p) : new(ProvisionOutcome.Inactive, p);
+        var allowed = all.Select(a => a.Role).ToList();
+        return p.IsActive ? new(ProvisionOutcome.Ok, p, allowed) : new(ProvisionOutcome.Inactive, p, allowed);
     }
 }

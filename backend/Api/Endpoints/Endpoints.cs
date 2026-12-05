@@ -30,7 +30,7 @@ public static class EndpointMap
 {
     public static void MapSportsWeek(this WebApplication app)
     {
-        MapPublic(app); MapMe(app); MapCaptain(app); MapOps(app); MapAdmin(app);
+        MapPublic(app); MapMe(app); MapCaptain(app); MapOps(app); MapAdmin(app); MapInsights(app);
     }
 
     private static void MapPublic(WebApplication app)
@@ -78,7 +78,8 @@ public static class EndpointMap
             if (u.FindFirst(Claims.Reject) is { } rej)
                 return Results.Json(new ErrorResponse("identity.rejected", $"Sign-in not permitted ({rej.Value}).", null, ctx.Items["CorrelationId"] as string), statusCode: 403);
             var a = u.ToActor(ctx);
-            return Results.Ok(new CurrentUserDto(a.UserId, a.Email, u.FindFirst(Claims.DisplayName)?.Value ?? a.Email, a.Role.ToString(), a.EmailVerified));
+            return Results.Ok(new CurrentUserDto(a.UserId, a.Email, u.FindFirst(Claims.DisplayName)?.Value ?? a.Email, a.Role.ToString(), a.EmailVerified,
+                (u.FindFirst(Claims.Allowed)?.Value ?? a.Role.ToString()).Split(',', StringSplitOptions.RemoveEmptyEntries)));
         }).RequireAuthorization().RequireRateLimiting("authenticated");
 
     private static void MapCaptain(WebApplication app)
@@ -105,12 +106,25 @@ public static class EndpointMap
         });
     }
 
+    private static void MapInsights(WebApplication app) =>
+        app.MapGet("/api/insights/summary", async (HttpContext c, InsightsService s, CancellationToken ct) => (await s.GetAsync(c.User.ToActor(c), ct)).ToHttp(c))
+           .RequireAuthorization("Insights").RequireRateLimiting("authenticated");
+
     // ===== OPERATOR DESK (Scorer role). The read-only Admin cannot reach these. =====
     private static void MapOps(WebApplication app)
     {
         var g = app.MapGroup("/api/ops").RequireAuthorization("Scorer").RequireRateLimiting("authenticated");
         static Actor A(HttpContext c) => c.User.ToActor(c);
 
+        g.MapGet("/sports", async (HttpContext c, CatalogService s, CancellationToken ct) => (await s.ListSportsAsync(A(c), ct)).ToHttp(c));
+        g.MapPost("/sports", async (SportRequest b, HttpContext c, CatalogService s, CancellationToken ct) =>
+        {
+            var r = await s.CreateSportAsync(A(c), b, ct);
+            return r.IsOk ? Results.Json(new { id = r.Value }, statusCode: 201) : r.ToHttp(c);
+        });
+        g.MapPost("/sports/{id:guid}", async (Guid id, SportRequest b, HttpContext c, CatalogService s, CancellationToken ct) => (await s.UpdateSportAsync(A(c), id, b, ct)).ToHttp(c));
+        g.MapPost("/sports/{id:guid}/delete", async (Guid id, HttpContext c, CatalogService s, CancellationToken ct) => (await s.DeleteSportAsync(A(c), id, ct)).ToHttp(c));
+        g.MapPost("/tournaments/{id:guid}/delete", async (Guid id, HttpContext c, CatalogService s, CancellationToken ct) => (await s.DeleteDraftTournamentAsync(A(c), id, ct)).ToHttp(c));
         g.MapGet("/tournaments", async (HttpContext c, TournamentOpsService s, CancellationToken ct) => (await s.ListTournamentsAsync(A(c), ct)).ToHttp(c));
         g.MapPost("/tournaments", async (CreateTournamentRequest b, HttpContext c, TournamentOpsService s, CancellationToken ct) =>
         {

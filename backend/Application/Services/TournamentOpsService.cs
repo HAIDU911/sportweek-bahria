@@ -159,6 +159,16 @@ public sealed class TournamentOpsService
                 f.Node.WinnerTeamId, f.Venue, f.StartsAtUtc, f.EndsAtUtc, f.Version)).ToList());
     }
 
+    /// <summary>Matches may only change while the tournament is running (not Draft/Closed/Completed/Cancelled).</summary>
+    private async Task<string?> NotRunningAsync(Guid tournamentId, CancellationToken ct)
+    {
+        var t = await _store.GetTournamentAsync(tournamentId, ct);
+        return t is { Status: "InProgress" } ? null : "Matches can only be scheduled, started or scored while the tournament is in progress.";
+    }
+
+    private async Task<HashSet<Guid>> WithdrawnTeamsAsync(Guid tournamentId, CancellationToken ct) =>
+        (await _store.ListTeamsAsync(tournamentId, ct)).Where(x => x.Status == nameof(TeamStatus.Withdrawn)).Select(x => x.Id).ToHashSet();
+
     private async Task<(IReadOnlyList<StoredFixture>? all, StoredFixture? fx, Guid tid)> LoadAsync(Guid fixtureId, CancellationToken ct)
     {
         var tid = await _store.GetFixtureTournamentAsync(fixtureId, ct);
@@ -175,8 +185,9 @@ public sealed class TournamentOpsService
         if (r.EndsAtUtc <= r.StartsAtUtc) errs["endsAtUtc"] = ["End must be after start."];
         if (errs.Count > 0) return ServiceResult<bool>.Invalid(errs);
 
-        var (_, fx, _) = await LoadAsync(fixtureId, ct);
+        var (_, fx, tid0) = await LoadAsync(fixtureId, ct);
         if (fx is null) return ServiceResult<bool>.NotFound("Fixture not found.");
+        if (await NotRunningAsync(tid0, ct) is { } stopped) return ServiceResult<bool>.Rule("tournament.not_in_progress", stopped);
         if (fx.Node.Status is not (FixtureStatus.Ready or FixtureStatus.Scheduled))
             return ServiceResult<bool>.Rule("fixture.not_schedulable", "Only fixtures with both teams known and not yet played can be scheduled.");
 
@@ -198,10 +209,17 @@ public sealed class TournamentOpsService
     public async Task<ServiceResult<bool>> StartAsync(Actor actor, Guid fixtureId, int version, CancellationToken ct)
     {
         if (!IsScorer(actor)) return No<bool>();
-        var (_, fx, _) = await LoadAsync(fixtureId, ct);
-        if (fx is null) return ServiceResult<bool>.NotFound("Fixture not found.");
+        var (all, fx, tid0) = await LoadAsync(fixtureId, ct);
+        if (all is null || fx is null) return ServiceResult<bool>.NotFound("Fixture not found.");
+        if (await NotRunningAsync(tid0, ct) is { } stopped) return ServiceResult<bool>.Rule("tournament.not_in_progress", stopped);
         if (fx.Node.Status is not (FixtureStatus.Ready or FixtureStatus.Scheduled))
             return ServiceResult<bool>.Rule("fixture.not_startable", "Only a ready or scheduled fixture can go live.");
+        var withdrawn = await WithdrawnTeamsAsync(tid0, ct);
+        if ((fx.Node.HomeTeamId is { } h0 && withdrawn.Contains(h0)) || (fx.Node.AwayTeamId is { } a0 && withdrawn.Contains(a0)))
+            return ServiceResult<bool>.Rule("fixture.withdrawn_team", "A team in this match has withdrawn. Record a walkover instead.");
+        var busy = new[] { fx.Node.HomeTeamId, fx.Node.AwayTeamId }.Where(i => i is not null).Select(i => i!.Value).ToHashSet();
+        if (all.Any(o => o.Node.Id != fixtureId && o.Node.Status == FixtureStatus.Live && ((o.Node.HomeTeamId is { } oh && busy.Contains(oh)) || (o.Node.AwayTeamId is { } oa && busy.Contains(oa)))))
+            return ServiceResult<bool>.Rule("fixture.team_busy", "One of these teams is already playing a live match.");
         fx.Node.Status = FixtureStatus.Live;
         if (!await _store.SaveFixturesAsync([(fx.Node, version)], ct))
             return ServiceResult<bool>.Conflict("version_conflict", "This fixture changed. Reload and try again.");
@@ -230,6 +248,13 @@ public sealed class TournamentOpsService
         var (all, fx, tid) = await LoadAsync(fixtureId, ct);
         if (all is null || fx is null) return ServiceResult<bool>.NotFound("Fixture not found.");
         if (fx.Version != r.Version) return ServiceResult<bool>.Conflict("version_conflict", "This fixture changed. Reload and try again.");
+        if (await NotRunningAsync(tid, ct) is { } stopped) return ServiceResult<bool>.Rule("tournament.not_in_progress", stopped);
+        if (outcome == MatchOutcome.Completed)
+        {
+            var withdrawn = await WithdrawnTeamsAsync(tid, ct);
+            if ((fx.Node.HomeTeamId is { } h && withdrawn.Contains(h)) || (fx.Node.AwayTeamId is { } a && withdrawn.Contains(a)))
+                return ServiceResult<bool>.Rule("score.withdrawn_team", "A team in this match has withdrawn. Record a walkover for the other team.");
+        }
 
         var v = ScoreValidator.Validate(fx.Node, outcome, r.HomeScore, r.AwayScore, r.WalkoverWinnerId);
         if (!v.IsValid) return ServiceResult<bool>.Rule(v.ErrorCode!, v.Error!);

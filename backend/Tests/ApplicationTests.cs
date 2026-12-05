@@ -180,12 +180,11 @@ internal sealed class FakeCaptainStore : ICaptainStore
 {
     public TournamentRules? Rules = new(Guid.NewGuid(), "RegistrationOpen", true, 8, 3, 5, 2);
     public CreateTeamResult Next = new(CreateTeamOutcome.Created, Guid.NewGuid());
-    public int Calls;
+    public int Calls; public Guid? LastOwner;
 
     public Task<TournamentRules?> GetTournamentRulesAsync(Guid id, CancellationToken ct) => Task.FromResult(Rules);
     public Task<CreateTeamResult> CreateTeamAsync(CreateTeamCommand cmd, CancellationToken ct) { Calls++; return Task.FromResult(Next); }
-    public Task<IReadOnlyList<CaptainTeamDto>> ListOwnedTeamsAsync(Guid ownerId, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<CaptainTeamDto>>([]);
+    public Task<IReadOnlyList<CaptainTeamDto>> ListOwnedTeamsAsync(Guid ownerId, CancellationToken ct) { LastOwner = ownerId; return Task.FromResult<IReadOnlyList<CaptainTeamDto>>([]); }
 }
 
 public class CaptainServiceTests

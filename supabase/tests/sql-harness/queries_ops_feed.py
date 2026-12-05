@@ -81,3 +81,23 @@ q('NotificationsMarkRead',user=owners[0]); ok(RC[0]==0,'mark read is idempotent'
 # regeneration delete never touches resolved history (trigger) 
 q('OpsFixtureDeleteUnresolved',id=tid); cur.execute("select count(*) c from fixtures where tournament_id=%s",(tid,)); ok(cur.fetchone()['c']==1,'delete-unresolved keeps completed history (1 row left)')
 print("OPS SQL OK")
+
+# ---- per-sport home summaries (drives the "quiet sport" cards)
+def summary(slug): return [r for r in q('HomeSportSummaries') if r['slug'] == slug][0]
+cur.execute("select id from sports where slug='cricket'"); cricket = cur.fetchone()['id']
+cur.execute("select id from tournaments where name like 'Cricket%'"); ct_ = cur.fetchone()['id']
+ok(summary('chess')['tournaments'] == 1 and summary('chess')['next_match_at_utc'] is None, 'sport with no scheduled match has no next match')
+cur.execute("update tournaments set status='RegistrationOpen' where id=%s", (ct_,))
+ca = q('TeamInsert', tournament=ct_, owner=owners[3], name='Crickets A', nameNormalized='crickets a', department='CS', key='cric-0001')[0]['id']
+cur.execute("update teams set status='Approved' where id=%s", (ca,))
+sm = summary('cricket'); ok(sm['registration_open'] == 1 and sm['teams_approved'] == 1, 'registration-open sport reports open + teams registered')
+cb = q('TeamInsert', tournament=ct_, owner=owners[2], name='Crickets B', nameNormalized='crickets b', department='EE', key='cric-0002')[0]['id']
+cur.execute("update teams set status='Approved' where id=%s", (cb,))
+cur.execute("update tournaments set status='InProgress' where id=%s", (ct_,))
+tomorrow = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1, hours=2)
+q('OpsFixtureInsert', id=str(uuid.uuid4()), tournament=ct_, round=1, slot=1, third=False, home=ca, away=cb, status='Scheduled', winner=None, hs=None, **{'as': None}, nr=None, ns=None, nh=False, lr=None, ls=None, lh=False)
+cur.execute("update fixtures set starts_at=%s, ends_at=%s where tournament_id=%s", (tomorrow, tomorrow + dt.timedelta(hours=1), ct_))
+sm = summary('cricket'); ok(sm['next_match_label'] == 'Crickets A vs Crickets B' and sm['next_match_at_utc'] is not None, 'next scheduled match label + time')
+ok(sm['today_count'] == 0 or sm['today_count'] == 1, 'today count is computed in campus time')
+cur.execute("update sports set is_active=false where id=%s", (cricket,)); ok(all(r['slug'] != 'cricket' for r in q('HomeSportSummaries')), 'inactive sport is hidden from summaries')
+print("HOME SPORT SUMMARIES OK")

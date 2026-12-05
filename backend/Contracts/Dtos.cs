@@ -86,7 +86,7 @@ public sealed record PublicFixtureDto(
 
 public sealed record PublicLeaderboardRow(string Department, int Points, int MatchesWon, int TeamsApproved);
 
-public sealed record CurrentUserDto(Guid Id, string Email, string DisplayName, string Role, bool EmailVerified);
+public sealed record CurrentUserDto(Guid Id, string Email, string DisplayName, string Role, bool EmailVerified, IReadOnlyList<string> AllowedRoles);
 
 // ---------- public home / feed ----------
 public sealed record FeedFixtureDto(
@@ -96,10 +96,15 @@ public sealed record FeedFixtureDto(
 
 public sealed record PublicStatsDto(int SportsActive, int TeamsApproved, int MatchesPlayed, int Departments, int LiveNow);
 
+/// <summary>Per-sport context so a quiet sport still says something useful (next match, teams registered, registration open).</summary>
+public sealed record SportSummaryDto(
+    Guid SportId, string SportName, string Slug, string? Description, int TeamsApproved, int Tournaments, int RegistrationOpen,
+    int LiveNow, int TodayCount, DateTime? NextMatchAtUtc, string? NextMatchLabel);
+
 public sealed record HomeDto(
     DateTime GeneratedAtUtc, PublicStatsDto Stats, IReadOnlyList<FeedFixtureDto> Live, IReadOnlyList<FeedFixtureDto> Today,
     IReadOnlyList<FeedFixtureDto> Latest, FeedFixtureDto? NextUp, IReadOnlyList<PublicLeaderboardRow> Standings,
-    IReadOnlyList<PublicSportDto> Sports);
+    IReadOnlyList<PublicSportDto> Sports, IReadOnlyList<SportSummaryDto> SportSummaries);
 
 public sealed record FeedQuery(string? Status, Guid? SportId, Guid? TournamentId, DateTime? DayUtc, int Page = 1, int PageSize = 50);
 
@@ -126,3 +131,12 @@ public sealed record OpsTournamentDto(Guid Id, string Name, string SportName, st
 
 public sealed record RegenerationPreviewDto(IReadOnlyList<string> Included, IReadOnlyList<string> Excluded, int NewFixtures, bool CanConfirm, string? Reason);
 public sealed record WithdrawResultDto(int WalkoversApplied, int ManualWalkoversNeeded);
+
+// ---------- catalog management (Scorer) ----------
+public sealed record SportAdminDto(Guid Id, string Name, string Slug, string? Description, int MinPlayers, int MaxPlayers, bool IsActive, int TournamentCount, int TeamCount);
+public sealed record SportRequest(string Name, string? Description, int MinPlayers, int MaxPlayers, bool IsActive);
+
+// ---------- stakeholder insights (aggregates only — no personal data, no user lists)
+public sealed record InsightsDto(
+    DateTime GeneratedAtUtc, int TotalTeams, int ApprovedTeams, int PendingTeams, int TotalParticipants, int TotalTournaments,
+    IReadOnlyList<NamedCount> ParticipantsByDepartment, IReadOnlyList<DailyCount> RegistrationsPerDay);

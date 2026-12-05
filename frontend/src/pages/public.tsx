@@ -72,10 +72,10 @@ export function HomePage() {
   );
 }
 
-function LbRow({ rank, row, max }: { rank: number; row: LeaderboardRow; max: number }) {
+export function LbRow({ rank, row, max }: { rank: number; row: LeaderboardRow; max: number }) {
   return (
     <div className="lb"><span className="rk">{pad(rank)}</span>
-      <div><div className="row between"><strong>{row.department}</strong><span className="mono" style={{ fontSize: 12 }}>{row.matchesWon} wins · {row.teamsApproved} teams</span></div><div className="bar" style={{ marginTop: 6 }} role="img" aria-label={`${row.points} points`}><i style={{ width: `${(row.points / max) * 100}%` }} /></div></div>
+      <div><div className="row between"><strong>{row.department}</strong><span className="mono" style={{ fontSize: 12 }}>{row.matchesWon} {row.matchesWon === 1 ? 'win' : 'wins'} · {row.teamsApproved} {row.teamsApproved === 1 ? 'team' : 'teams'}</span></div><div className="bar" style={{ marginTop: 6 }} role="img" aria-label={`${row.points} points`}><i style={{ width: `${(row.points / max) * 100}%` }} /></div></div>
       <span className="mono right" style={{ fontSize: 22, fontWeight: 700 }}>{row.points}<span className="muted" style={{ fontSize: 11 }}> pts</span></span>
     </div>
   );

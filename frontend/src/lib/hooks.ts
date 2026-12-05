@@ -21,6 +21,7 @@ export const useNotifications = (enabled = true) => useQuery({ queryKey: ['notif
 
 // ops
 export const useOpsTournaments = () => useQuery({ queryKey: ['ops-tournaments'], queryFn: () => api.get<T.OpsTournament[]>('/api/ops/tournaments') });
+export const useOpsSports = () => useQuery({ queryKey: ['ops-sports'], queryFn: () => api.get<T.SportAdmin[]>('/api/ops/sports') });
 export const useOpsFixtures = (id: string) => useQuery({ queryKey: ['ops-fixtures', id], queryFn: () => api.get<T.OpsFixture[]>(`/api/ops/tournaments/${id}/fixtures`) });
 export const useOpsTeams = (p: { status?: string; tournamentId?: string; search?: string; page?: number }) =>
   useQuery({ queryKey: ['ops-teams', p], queryFn: () => api.get<T.Paged<T.TeamSummary>>('/api/ops/teams', { ...p, pageSize: 50 }), placeholderData: keepPreviousData });

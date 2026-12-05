@@ -10,7 +10,7 @@ import type { AuditEvent, Dashboard, Participant, TeamDetail, TeamSummary, UserD
 const Head = ({ eyebrow, title, children }: { eyebrow: string; title: string; children?: React.ReactNode }) =>
   <div className="ws-top"><div><div className="eyebrow" style={{ marginBottom: 8 }}>{eyebrow}</div><h2>{title}</h2></div><div className="row">{children}</div></div>;
 const ReadOnly = () => <p className="eyebrow">Read-only console · no edit or delete actions exist</p>;
-const Bars = ({ rows }: { rows: { name: string; count: number }[] }) => { const max = Math.max(1, ...rows.map((r) => r.count)); return <div>{rows.map((r) => <div className="chart-row" key={r.name}><span>{r.name}</span><div className="bar"><i style={{ width: `${(r.count / max) * 100}%` }} /></div><span className="n">{r.count}</span></div>)}{rows.length === 0 && <p className="muted">No data yet.</p>}</div>; };
+export const Bars = ({ rows }: { rows: { name: string; count: number }[] }) => { const max = Math.max(1, ...rows.map((r) => r.count)); return <div>{rows.map((r) => <div className="chart-row" key={r.name}><span>{r.name}</span><div className="bar"><i style={{ width: `${(r.count / max) * 100}%` }} /></div><span className="n">{r.count}</span></div>)}{rows.length === 0 && <p className="muted">No data yet.</p>}</div>; };
 
 export function AdminDashboard() {
   const q = useDashboard();

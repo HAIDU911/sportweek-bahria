@@ -12,6 +12,10 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
   </ItemGroup>
   <ItemGroup>
+    <!-- compiled into the test assembly so the mapper is tested without Dapper/Npgsql -->
+    <Compile Include="..\Infrastructure\Data\RecordMapper.cs" Link="RecordMapper.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Domain\SportsWeek.Domain.csproj" />
     <ProjectReference Include="..\Application\SportsWeek.Application.csproj" />
     <ProjectReference Include="..\Contracts\SportsWeek.Contracts.csproj" />

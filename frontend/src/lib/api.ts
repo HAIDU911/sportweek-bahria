@@ -9,11 +9,17 @@ export class ApiError extends Error {
     public correlationId?: string | null,
     public retryAfter?: number,
   ) { super(message); this.name = 'ApiError'; }
+  public url?: string;
   get isNetwork() { return this.status === 0; }
   get isUnavailable() { return this.status === 503 || this.status === 0; }
 }
 
 type TokenGetter = () => Promise<string | null>;
+const ROLE_KEY = 'sw_active_role';
+/** Which allowed role this browser acts as (server re-verifies on every request; it can only choose among roles the allowlists grant). */
+export const getActiveRole = () => localStorage.getItem(ROLE_KEY);
+export const setActiveRole = (r: string | null) => { if (r) localStorage.setItem(ROLE_KEY, r); else localStorage.removeItem(ROLE_KEY); };
+
 let getToken: TokenGetter = async () => null;
 let onUnauthorized: () => void = () => {};
 export function configureApi(opts: { getToken: TokenGetter; onUnauthorized: () => void }) { getToken = opts.getToken; onUnauthorized = opts.onUnauthorized; }
@@ -29,12 +35,12 @@ export function buildUrl(path: string, params?: Params): string {
 async function request(method: 'GET' | 'POST', path: string, opts: { params?: Params; body?: unknown; headers?: Record<string, string>; auth?: boolean } = {}): Promise<Response> {
   const headers: Record<string, string> = { Accept: 'application/json', ...opts.headers };
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  if (opts.auth !== false) { const t = await getToken(); if (t) headers.Authorization = `Bearer ${t}`; }
+  if (opts.auth !== false) { const t = await getToken(); if (t) headers.Authorization = `Bearer ${t}`; const r = getActiveRole(); if (r) headers['X-Active-Role'] = r; }
   let res: Response;
   try {
     res = await fetch(buildUrl(path, opts.params), { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body) });
   } catch {
-    throw new ApiError(0, 'network', 'Cannot reach the server. Check your connection and try again.');
+    const ne = new ApiError(0, 'network', 'Cannot reach the server. Check your connection and try again.'); ne.url = config.apiBase; throw ne;
   }
   if (res.ok) return res;
   let body: { code?: string; message?: string; fieldErrors?: Record<string, string[]>; correlationId?: string } = {};

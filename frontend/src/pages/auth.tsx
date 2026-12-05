@@ -26,7 +26,7 @@ export function LoginPage({ register }: { register?: boolean }) {
         <Btn block loading={busy} disabled={!configured || isMock} onClick={() => { setBusy(true); void signInWithGoogle().finally(() => setBusy(false)); }}>Continue with Google</Btn>
         <p className="muted" style={{ fontSize: 14 }}>We use Google to confirm you’re a real person. Gmail accounts are accepted. No password to remember.</p>
         {isMock && <div className="card stack" style={{ gap: 10 }}><div className="eyebrow">Dev mock — pick a role</div>
-          {(['captain', 'scorer', 'admin'] as const).map((r) => <Btn key={r} variant="ghost" block onClick={() => mockSignIn(r)}>Enter as {r}</Btn>)}</div>}
+          {(['captain', 'scorer', 'admin', 'stakeholder', 'dual'] as const).map((r) => <Btn key={r} variant="ghost" block onClick={() => mockSignIn(r)}>{r === 'dual' ? 'Enter as one account with Admin + Scorer' : `Enter as ${r}`}</Btn>)}</div>}
         <p style={{ fontSize: 14 }}>{register ? <>Already registered? <Link to="/login">Sign in</Link></> : <>New captain? <Link to="/register">Register</Link></>}</p>
       </div></div>
     </div>

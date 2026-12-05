@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useRef, useSt
 import type { UseQueryResult } from '@tanstack/react-query';
 import { AlertTriangle, CloudOff, Inbox, X } from 'lucide-react';
 import { ApiError } from '../lib/api';
+import { config } from '../lib/config';
 import type { FixtureStatus, Role, TeamStatus } from '../lib/types';
 
 export const cx = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(' ');
@@ -49,6 +50,11 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
       <h3>{down ? 'Temporarily offline' : e?.status === 403 ? 'Not allowed' : e?.status === 429 ? 'Slow down a little' : 'Something went wrong'}</h3>
       <p>{down ? 'The scoreboard is temporarily offline — results are safe. Retry in a moment.' : errMsg(error)}{e?.retryAfter ? ` Try again in ${e.retryAfter}s.` : ''}</p>
       {e?.correlationId && <p className="mono" style={{ fontSize: 11 }}>Ref: {e.correlationId}</p>}
+      {import.meta.env.DEV && e?.isNetwork && (
+        <div className="banner info" style={{ textAlign: 'left', maxWidth: 640, margin: '0 auto 16px' }} role="note">
+          <div><b>Developer hint:</b> the browser could not reach <code>{e.url ?? config.apiBase}</code>. Start the API (<code>cd backend &amp;&amp; dotnet run --project Api</code>) or the mock (<code>npm run mock-api</code> + <code>npm run dev:mock</code>), then press Retry.
+            If the API <i>is</i> running, check <code>VITE_API_BASE_URL</code> and that <code>Cors__Origins</code> includes <code>{window.location.origin}</code>.</div>
+        </div>)}
       {onRetry && <Btn onClick={onRetry}>Retry</Btn>}
     </div>
   );

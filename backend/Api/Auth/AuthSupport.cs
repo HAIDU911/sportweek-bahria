@@ -13,6 +13,7 @@ public static class Claims
 {
     public const string Role = "sw_role";
     public const string Reject = "sw_reject";
+    public const string Allowed = "sw_allowed";
     public const string Verified = "sw_verified";
     public const string DisplayName = "sw_name";
 }
@@ -81,8 +82,12 @@ public sealed class ProfileClaimsTransformation : IClaimsTransformation
             return Reject(principal, result?.Outcome.ToString() ?? "identity.failed");
 
         var p = result.Profile;
+        // One request acts as exactly ONE role. The client may ask (X-Active-Role) only for a role the allowlists already grant this email.
+        var allowed = result.AllowedRoles ?? [p.Role];
+        var active = SportsWeek.Application.Security.ActiveRole.Choose(allowed, ctx?.Request.Headers["X-Active-Role"].ToString(), p.Role);
         var identity = new ClaimsIdentity();
-        identity.AddClaim(new Claim(Claims.Role, p.Role.ToString()));
+        identity.AddClaim(new Claim(Claims.Role, active.ToString()));
+        identity.AddClaim(new Claim(Claims.Allowed, string.Join(",", allowed)));
         identity.AddClaim(new Claim(Claims.Verified, p.EmailVerified ? "true" : "false"));
         identity.AddClaim(new Claim(Claims.DisplayName, p.DisplayName));
         principal.AddIdentity(identity);

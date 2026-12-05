@@ -26,7 +26,7 @@ Interactive docs: `/swagger` (Development only).
 - `GET /api/public/tournaments/{id}/fixtures?page=&pageSize=`
 - `GET /api/public/teams?search=&page=&pageSize=` (approved teams only)
 - `GET /api/public/leaderboards/overall`
-- `GET /api/public/home` — one call for the home page: stats, live matches, today's fixtures, latest results, next up, top-5 standings, sports. Cached 5 s (the UI auto-refreshes every 5 s).
+- `GET /api/public/home` — one call for the home page: stats, live matches, today's fixtures, latest results, next up, top-5 standings, sports, and `sportSummaries` (per sport: teams registered, tournaments, registration open, live count, today's matches, next match time + label) so a quiet sport still says something useful. Cached 5 s (the UI auto-refreshes every 5 s).
 - `GET /api/public/fixtures?status=&sportId=&tournamentId=&day=&page=&pageSize=` — fixture feed with department, live period and clock.
 - `GET /api/public/tournaments/{id}/standings` — approved teams with played/wins/losses.
 
@@ -48,7 +48,8 @@ All mutations validate role → state → input → optimistic `version` → per
 
 | Endpoint | Business rule |
 |---|---|
-| `GET /api/ops/tournaments` · `POST /api/ops/tournaments` | overview incl. drafts · create (unique per sport) |
+| `GET /api/ops/sports` · `POST /api/ops/sports` · `POST /api/ops/sports/{id}` · `POST /api/ops/sports/{id}/delete` | sports catalog: create, edit, deactivate (hides from public), delete only if no tournament uses it; roster limits freeze while teams exist |
+| `GET /api/ops/tournaments` · `POST /api/ops/tournaments` · `POST /api/ops/tournaments/{id}/delete` | overview incl. drafts · create (unique per sport) · delete only an unused draft |
 | `POST /api/ops/tournaments/{id}/status` `{status}` | Draft→Open→Closed (reopen only before fixtures exist) →InProgress→Completed; Cancelled from any non-final state |
 | `GET /api/ops/teams?status=&search=` · `GET /api/ops/teams/{id}` | review queue; captain email and enrollments masked |
 | `POST /api/ops/teams/{id}/review` `{decision: approve\|reject, reason, version}` | Pending only; reject needs 5–300 char reason; locked once fixtures exist; captain notified |

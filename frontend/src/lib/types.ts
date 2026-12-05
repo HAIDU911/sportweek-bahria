@@ -5,7 +5,7 @@ export type FixtureStatus = 'Pending' | 'Ready' | 'Scheduled' | 'Live' | 'Comple
 export type TournamentStatus = 'Draft' | 'RegistrationOpen' | 'RegistrationClosed' | 'InProgress' | 'Completed' | 'Cancelled';
 
 export interface Paged<T> { items: T[]; page: number; pageSize: number; totalCount: number; totalPages: number }
-export interface CurrentUser { id: string; email: string; displayName: string; role: Role; emailVerified: boolean }
+export interface CurrentUser { id: string; email: string; displayName: string; role: Role; emailVerified: boolean; allowedRoles: Role[] }
 
 export interface PublicSport { id: string; name: string; slug: string; description: string | null }
 export interface PublicTournament {
@@ -23,11 +23,15 @@ export interface FeedFixture {
   homeScore: number | null; awayScore: number | null; winnerTeam: string | null; venue: string | null; startsAtUtc: string | null;
   livePeriod: string | null; liveClock: string | null;
 }
+export interface SportSummary {
+  sportId: string; sportName: string; slug: string; description: string | null; teamsApproved: number; tournaments: number; registrationOpen: number;
+  liveNow: number; todayCount: number; nextMatchAtUtc: string | null; nextMatchLabel: string | null;
+}
 export interface Home {
   generatedAtUtc: string;
   stats: { sportsActive: number; teamsApproved: number; matchesPlayed: number; departments: number; liveNow: number };
   live: FeedFixture[]; today: FeedFixture[]; latest: FeedFixture[]; nextUp: FeedFixture | null;
-  standings: LeaderboardRow[]; sports: PublicSport[];
+  standings: LeaderboardRow[]; sports: PublicSport[]; sportSummaries: SportSummary[];
 }
 
 export interface PlayerInput { fullName: string; enrollmentNo: string; department: string }
@@ -62,4 +66,7 @@ export interface Dashboard {
   pendingTeams: number; approvedTeams: number; rejectedTeams: number; withdrawnTeams: number; stalePendingTeams: number; emailFailures: number;
   usersByRole: NamedCount[]; participantsByDepartment: NamedCount[]; registrationsPerDay: { dayUtc: string; count: number }[];
 }
+export interface Insights { generatedAtUtc: string; totalTeams: number; approvedTeams: number; pendingTeams: number; totalParticipants: number; totalTournaments: number; participantsByDepartment: NamedCount[]; registrationsPerDay: { dayUtc: string; count: number }[] }
 export interface DepartmentStat { department: string; participants: number; teams: number; approvedTeams: number }
+
+export interface SportAdmin { id: string; name: string; slug: string; description: string | null; minPlayers: number; maxPlayers: number; isActive: boolean; tournamentCount: number; teamCount: number }

@@ -1,56 +1,17 @@
-# ---------------------------------------------------------------------------
-# Secrets — never commit real credentials
-# ---------------------------------------------------------------------------
+# secrets & local config — never commit
 .env
-.env.local
-.env.*.local
-.env.development
-.env.production
-*.local
-!*.env.example
+.env.*
 !.env.example
-
-# ---------------------------------------------------------------------------
-# Node / frontend
-# ---------------------------------------------------------------------------
-node_modules/
-dist/
-dist-ssr/
-.vite/
-coverage/
-*.tsbuildinfo
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-
-# ---------------------------------------------------------------------------
-# .NET / backend
-# ---------------------------------------------------------------------------
+frontend/.env.local
+frontend/.env.*.local
+!frontend/.env.mock
+backend/Api/appsettings.Development.json
+supabase/local/
+*.local.sql
+client_secret*.json
+*.pem
+# build output
 bin/
 obj/
-*.user
-*.suo
-.vs/
-TestResults/
-*.trx
-*.coverage
-launchSettings.json
-
-# ---------------------------------------------------------------------------
-# Playwright / e2e artifacts
-# ---------------------------------------------------------------------------
-test-results/
-playwright-report/
-blob-report/
-.playwright/
-
-# ---------------------------------------------------------------------------
-# Editors & OS
-# ---------------------------------------------------------------------------
-.vscode/
-.idea/
-*.swp
-.DS_Store
-Thumbs.db
-desktop.ini
+node_modules/
+dist/

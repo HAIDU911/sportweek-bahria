@@ -53,6 +53,10 @@ public sealed partial class CaptainService
             case CreateTeamOutcome.DuplicatePlayers:
                 return ServiceResult<Guid>.Conflict("team.duplicate_players",
                     $"{result.ConflictingEnrollments?.Count ?? 0} player(s) are already registered in this tournament.");
+            case CreateTeamOutcome.AlreadyRegistered:
+                return ServiceResult<Guid>.Conflict("team.already_registered", "You already have an active team in this tournament. Withdraw it before registering another.");
+            case CreateTeamOutcome.IdempotencyKeyReused:
+                return ServiceResult<Guid>.Conflict("idempotency.key_reused", "This request key was already used for a different registration. Reload the page and try again.");
             case CreateTeamOutcome.LimitReached:
                 return ServiceResult<Guid>.Conflict("registration.full", "This tournament has reached its team limit.");
             default:

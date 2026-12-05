@@ -42,7 +42,7 @@ pairs = {  # TS interface -> C# record
  'LeaderboardRow': 'PublicLeaderboardRow', 'StandingRow': 'StandingRow', 'FeedFixture': 'FeedFixtureDto', 'PlayerInput': 'PlayerInput', 'RegisterTeamRequest': 'RegisterTeamRequest',
  'CaptainTeam': 'CaptainTeamDto', 'Notification': 'NotificationDto', 'OpsTournament': 'OpsTournamentDto', 'OpsFixture': 'OpsFixtureDto', 'RegenerationPreview': 'RegenerationPreviewDto',
  'WithdrawResult': 'WithdrawResultDto', 'UserSummary': 'UserSummaryDto', 'OwnedTeam': 'OwnedTeamDto', 'AuditEvent': 'AuditEventDto', 'Participant': 'ParticipantDto',
- 'TeamSummary': 'TeamSummaryDto', 'Dashboard': 'DashboardDto', 'DepartmentStat': 'DepartmentStatDto', 'NamedCount': 'NamedCount',
+ 'TeamSummary': 'TeamSummaryDto', 'SportAdmin': 'SportAdminDto', 'SportSummary': 'SportSummaryDto', 'Insights': 'InsightsDto', 'Dashboard': 'DashboardDto', 'DepartmentStat': 'DepartmentStatDto', 'NamedCount': 'NamedCount',
 }
 bad = 0
 def report(msg): 

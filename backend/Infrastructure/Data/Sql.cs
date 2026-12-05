@@ -196,7 +196,7 @@ public static class Sql
 
     public const string TournamentLock = "select team_limit from public.tournaments where id = @id for update";
     public const string ActiveTeamCount = "select count(*)::int from public.teams where tournament_id = @id and status in ('Pending','Approved')";
-    public const string TeamByIdempotency = "select id from public.teams where owner_id = @owner and idempotency_key = @key";
+    public const string TeamByIdempotency = "select id, tournament_id from public.teams where owner_id = @owner and idempotency_key = @key";
 
     public const string TeamInsert = """
         insert into public.teams (tournament_id, owner_id, name, name_normalized, department, idempotency_key)
@@ -210,7 +210,7 @@ public static class Sql
 
     public const string ConflictingEnrollments = """
         select enrollment_no from public.team_players
-        where tournament_id = @tournament and enrollment_normalized = any(@normalized)
+        where tournament_id = @tournament and is_active and enrollment_normalized = any(@normalized)
         """;
 
     public const string OwnedTeams = """
@@ -325,7 +325,7 @@ public static class Sql
         """;
     public const string OwnerFixtures = FeedCols + """
 
-        where exists (select 1 from public.teams t where t.owner_id = @owner and t.tournament_id = f.tournament_id and t.name in (f.home_team, f.away_team))
+        where f.id in (select fx.id from public.fixtures fx join public.teams t on t.id in (fx.home_team_id, fx.away_team_id) where t.owner_id = @owner)
         order by f.starts_at nulls last, f.round limit 100
         """;
 
@@ -345,6 +345,24 @@ public static class Sql
         """;
     public const string HomeLatest = FeedCols + "\n where f.status in ('Completed','Walkover') order by f.updated_at desc limit 6";
     public const string HomeNextUp = FeedCols + "\n where f.status in ('Scheduled','Ready') and f.starts_at > now() order by f.starts_at limit 1";
+    public const string HomeSportSummaries = """
+        select s.id as sport_id, s.name as sport_name, s.slug, s.description,
+               (select count(*) from public.teams x join public.tournaments t on t.id = x.tournament_id where t.sport_id = s.id and t.status <> 'Draft' and x.status = 'Approved')::int as teams_approved,
+               (select count(*) from public.tournaments t where t.sport_id = s.id and t.status <> 'Draft')::int as tournaments,
+               (select count(*) from public.tournaments t where t.sport_id = s.id and t.status = 'RegistrationOpen')::int as registration_open,
+               (select count(*) from public.fixtures f join public.tournaments t on t.id = f.tournament_id where t.sport_id = s.id and t.status <> 'Draft' and f.status = 'Live')::int as live_now,
+               (select count(*) from public.fixtures f join public.tournaments t on t.id = f.tournament_id where t.sport_id = s.id and t.status <> 'Draft' and f.status <> 'Bye'
+                  and (f.starts_at at time zone 'Asia/Karachi')::date = (now() at time zone 'Asia/Karachi')::date)::int as today_count,
+               nx.starts_at as next_match_at_utc, nx.label as next_match_label
+        from public.sports s
+        left join lateral (
+          select f.starts_at, coalesce(h.name, 'TBD') || ' vs ' || coalesce(a.name, 'TBD') as label
+          from public.fixtures f join public.tournaments t on t.id = f.tournament_id and t.status <> 'Draft' and t.sport_id = s.id
+          left join public.teams h on h.id = f.home_team_id left join public.teams a on a.id = f.away_team_id
+          where f.status in ('Scheduled','Ready') and f.starts_at > now() order by f.starts_at limit 1
+        ) nx on true
+        where s.is_active order by s.name
+        """;
     public const string LeaderboardTop5 = "select department, points, matches_won, teams_approved from public.public_leaderboard_view order by points desc, department limit 5";
 
     public const string FeedWhere = """
@@ -366,4 +384,41 @@ public static class Sql
         where t.tournament_id = @id and t.status = 'Approved'
         group by t.id, t.name, t.department order by wins desc, played, t.name
         """;
+
+    // ---------- catalog (scorer) ----------
+    public const string SportsAdminSelect = """
+        select s.id, s.name, s.slug, s.description, s.min_players, s.max_players, s.is_active,
+               (select count(*) from public.tournaments t where t.sport_id = s.id)::int as tournament_count,
+               (select count(*) from public.teams x join public.tournaments t on t.id = x.tournament_id where t.sport_id = s.id and x.status in ('Pending','Approved'))::int as team_count
+        from public.sports s
+        """;
+    public const string SportsAdminList = SportsAdminSelect + "\n order by s.name";
+    public const string SportAdminById = SportsAdminSelect + "\n where s.id = @id";
+    public const string SportCreate = """
+        insert into public.sports (name, slug, description, min_players, max_players, is_active)
+        values (@name, @slug, @description, @min, @max, @active) on conflict do nothing returning id
+        """;
+    public const string SportUpdate = "update public.sports set name = @name, slug = @slug, description = @description, min_players = @min, max_players = @max, is_active = @active where id = @id";
+    public const string SportDelete = "delete from public.sports where id = @id";
+    public const string TournamentStatusOf = "select status from public.tournaments where id = @id";
+    public const string TournamentDeleteDraft = """
+        delete from public.tournaments where id = @id and status = 'Draft'
+          and not exists (select 1 from public.teams where tournament_id = @id) and not exists (select 1 from public.fixtures where tournament_id = @id)
+        """;
+
+    // ---------- email outbox ----------
+    public const string EmailEnqueue = """
+        insert into public.email_outbox (to_email, template, payload, idempotency_key, entity_type, entity_id)
+        select p.email, @type, jsonb_build_object('title', @title::text, 'body', @body::text), @type || ':' || coalesce(@entityId::text, '') || ':' || p.id::text, @entityType, @entityId
+        from public.profiles p where p.id = @user and p.email_verified and p.is_active
+        on conflict (idempotency_key) do nothing
+        """;
+    public const string EmailClaimDue = """
+        select id, to_email, template, payload->>'title' as title, payload->>'body' as body, retry_count
+        from public.email_outbox where status = 'queued' and next_attempt_at <= now()
+        order by next_attempt_at limit @limit for update skip locked
+        """;
+    public const string EmailMarkSent = "update public.email_outbox set status = 'sent', sent_at = now(), failure_reason = null where id = @id";
+    public const string EmailMarkRetry = "update public.email_outbox set retry_count = retry_count + 1, next_attempt_at = @next, failure_reason = @reason where id = @id";
+    public const string EmailMarkFailed = "update public.email_outbox set status = 'failed', retry_count = retry_count + 1, failure_reason = @reason where id = @id";
 }

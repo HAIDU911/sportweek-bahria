@@ -71,3 +71,31 @@ do $$ declare n int; begin
   if n = 0 then raise exception 'FAIL audit events erased by cascade'; end if;
   raise notice 'PASS audit events survive cascade truncate of profiles';
 end $$;
+
+-- 8. Logic: rejected/withdrawn teams free their players and name; one active team per captain per tournament
+do $$
+declare o1 uuid := gen_random_uuid(); o2 uuid := gen_random_uuid(); t uuid; a uuid; b uuid; c uuid;
+begin
+  insert into profiles(id,email,email_normalized,display_name,email_verified) values (o1,'x1@gmail.com','x1@gmail.com','X1',true),(o2,'x2@gmail.com','x2@gmail.com','X2',true);
+  select id into t from tournaments offset 1 limit 1;
+  insert into teams(tournament_id,owner_id,name,name_normalized,department,idempotency_key) values (t,o1,'Lions','lions','CS','k-0000001') returning id into a;
+  insert into team_players(team_id,tournament_id,full_name,enrollment_no,enrollment_normalized,department) values (a,t,'P One','77-000001','77-000001','CS');
+
+  begin insert into teams(tournament_id,owner_id,name,name_normalized,department,idempotency_key) values (t,o1,'Lions B','lions b','CS','k-0000002');
+    raise exception 'FAIL second active team for same captain accepted';
+  exception when unique_violation then raise notice 'PASS one active team per captain per tournament'; end;
+
+  update teams set status='Rejected', rejection_reason='roster' where id=a;
+  insert into teams(tournament_id,owner_id,name,name_normalized,department,idempotency_key) values (t,o1,'Lions','lions','CS','k-0000003') returning id into b;
+  insert into team_players(team_id,tournament_id,full_name,enrollment_no,enrollment_normalized,department) values (b,t,'P One','77-000001','77-000001','CS');
+  raise notice 'PASS rejected team frees player and name for re-registration';
+
+  begin insert into teams(tournament_id,owner_id,name,name_normalized,department,idempotency_key) values (t,o2,'Other','other','EE','k-0000004') returning id into c;
+    insert into team_players(team_id,tournament_id,full_name,enrollment_no,enrollment_normalized,department) values (c,t,'Steal','77-000001','77-000001','EE');
+    raise exception 'FAIL active player stolen by another team';
+  exception when unique_violation then raise notice 'PASS active player still protected'; end;
+
+  update teams set status='Withdrawn' where id=b;
+  if exists (select 1 from team_players where team_id=b and is_active) then raise exception 'FAIL withdrawn team players still active'; end if;
+  raise notice 'PASS withdrawn team deactivates its players';
+end $$;

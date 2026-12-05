@@ -33,6 +33,14 @@ internal static class Q
         new(sql, p, tx, commandTimeout: 15, cancellationToken: ct);
 }
 
+/// <summary>Reads records through <see cref="RecordMapper"/> (snake_case-aware) instead of Dapper's order-and-name-exact constructor mapping.</summary>
+internal static class RecordQuery
+{
+    public static async Task<List<T>> RecordsAsync<T>(this NpgsqlConnection c, CommandDefinition cmd) { using var r = await c.ExecuteReaderAsync(cmd); return RecordMapper.ReadAll<T>(r); }
+    public static async Task<T> RecordAsync<T>(this NpgsqlConnection c, CommandDefinition cmd) { using var r = await c.ExecuteReaderAsync(cmd); return RecordMapper.ReadSingle<T>(r); }
+    public static async Task<T?> RecordOrDefaultAsync<T>(this NpgsqlConnection c, CommandDefinition cmd) where T : class { using var r = await c.ExecuteReaderAsync(cmd); return RecordMapper.ReadSingleOrDefault<T>(r); }
+}
+
 /// <summary>Append-only audit writer. Throws on failure so sensitive reads fail CLOSED when they cannot be recorded.</summary>
 public sealed class AuditWriter : IAuditWriter
 {
@@ -62,19 +70,26 @@ public sealed class DbHealthCheck : IHealthCheck
     private readonly NpgsqlDataSource _ds;
     public DbHealthCheck(NpgsqlDataSource ds) => _ds = ds;
 
+    private const string SchemaProbe = """
+        select count(*)::int from information_schema.tables
+        where table_schema = 'public' and table_name in ('profiles','sports','tournaments','teams','team_players','fixtures','audit_events','notifications','email_outbox')
+        """;
+
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default)
     {
         try
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(2));
+            cts.CancelAfter(TimeSpan.FromSeconds(4));
             await using var conn = await _ds.OpenConnectionAsync(cts.Token);
-            await conn.ExecuteScalarAsync<int>(new CommandDefinition("select 1", cancellationToken: cts.Token));
-            return HealthCheckResult.Healthy();
+            var tables = await conn.ExecuteScalarAsync<int>(new CommandDefinition(SchemaProbe, cancellationToken: cts.Token));
+            // Reachable but empty/partial database: say exactly that (the usual first-run problem) instead of a vague "offline".
+            return tables == 9 ? HealthCheckResult.Healthy()
+                : HealthCheckResult.Unhealthy($"database reachable but schema not migrated ({tables}/9 tables) — run supabase/setup/setup_all.sql in the Supabase SQL Editor");
         }
-        catch (Exception) // never leak the exception (connection strings, hosts) to the caller
+        catch (Exception) // never leak the exception (connection strings, hosts) to the caller; details are in the server log
         {
-            return HealthCheckResult.Unhealthy("database unavailable");
+            return HealthCheckResult.Unhealthy("database unreachable — check ConnectionStrings__Supabase (host, user, password, IPv6 vs pooler)");
         }
     }
 }

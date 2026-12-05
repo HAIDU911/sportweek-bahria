@@ -34,7 +34,7 @@ public sealed record CreateTeamCommand(
     Guid OwnerId, Guid TournamentId, string TeamName, string Department,
     IReadOnlyList<PlayerInput> Players, string IdempotencyKey);
 
-public enum CreateTeamOutcome { Created, IdempotentReplay, DuplicateTeamName, DuplicatePlayers, LimitReached }
+public enum CreateTeamOutcome { Created, IdempotentReplay, DuplicateTeamName, DuplicatePlayers, LimitReached, AlreadyRegistered, IdempotencyKeyReused }
 
 public sealed record CreateTeamResult(CreateTeamOutcome Outcome, Guid? TeamId, IReadOnlyList<string>? ConflictingEnrollments = null);
 
@@ -105,4 +105,16 @@ public interface ICaptainExtrasStore
     Task<IReadOnlyList<NotificationDto>> ListNotificationsAsync(Guid userId, int limit, CancellationToken ct);
     Task<int> MarkAllReadAsync(Guid userId, CancellationToken ct);
     Task<IReadOnlyList<FeedFixtureDto>> ListFixturesForOwnerAsync(Guid ownerId, CancellationToken ct);
+}
+
+public enum CatalogWriteOutcome { Ok, NotFound, DuplicateName, InUse }
+
+public interface ICatalogStore
+{
+    Task<IReadOnlyList<SportAdminDto>> ListSportsAsync(CancellationToken ct);
+    Task<SportAdminDto?> GetSportAsync(Guid id, CancellationToken ct);
+    Task<Guid?> CreateSportAsync(string name, string slug, SportRequest r, CancellationToken ct);   // null = name/slug already exists
+    Task<CatalogWriteOutcome> UpdateSportAsync(Guid id, string name, string slug, SportRequest r, CancellationToken ct);
+    Task<CatalogWriteOutcome> DeleteSportAsync(Guid id, CancellationToken ct);                      // only when no tournament references it
+    Task<CatalogWriteOutcome> DeleteDraftTournamentAsync(Guid id, CancellationToken ct);            // only Draft with no teams/fixtures
 }

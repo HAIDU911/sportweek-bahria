@@ -11,7 +11,6 @@ public sealed class ProfileStore : IProfileStore
     private readonly NpgsqlDataSource _ds;
     public ProfileStore(NpgsqlDataSource ds) => _ds = ds;
 
-    private sealed record ProfileRow(Guid Id, string Email, string DisplayName, string Role, bool EmailVerified, bool IsActive);
 
     public async Task<UpsertResult> UpsertAsync(ProfileUpsert p, CancellationToken ct)
     {
@@ -20,7 +19,7 @@ public sealed class ProfileStore : IProfileStore
         var prev = await conn.ExecuteScalarAsync<string?>(Q.Cmd(Sql.ProfileRole, new { id = p.Id }, ct, tx));
         try
         {
-            var row = await conn.QuerySingleAsync<ProfileRow>(Q.Cmd(Sql.ProfileUpsert, new
+            var row = await conn.RecordAsync<ProfileRow>(Q.Cmd(Sql.ProfileUpsert, new
             {
                 id = p.Id, googleSubject = p.GoogleSubject, email = p.Email, emailNormalized = p.EmailNormalized,
                 displayName = p.DisplayName, avatarUrl = p.AvatarUrl, role = p.Role.ToString(), roleSource = p.RoleSource,
@@ -44,12 +43,13 @@ public sealed class CaptainStore : ICaptainStore
     private readonly NpgsqlDataSource _ds;
     public CaptainStore(NpgsqlDataSource ds) => _ds = ds;
 
+
     internal static string NormalizeName(string s) => string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
 
     public async Task<TournamentRules?> GetTournamentRulesAsync(Guid tournamentId, CancellationToken ct)
     {
         await using var c = await _ds.OpenConnectionAsync(ct);
-        return await c.QuerySingleOrDefaultAsync<TournamentRules>(Q.Cmd(Sql.TournamentRules, new { id = tournamentId }, ct));
+        return await c.RecordOrDefaultAsync<TournamentRules>(Q.Cmd(Sql.TournamentRules, new { id = tournamentId }, ct));
     }
 
     public async Task<CreateTeamResult> CreateTeamAsync(CreateTeamCommand cmd, CancellationToken ct)
@@ -58,8 +58,12 @@ public sealed class CaptainStore : ICaptainStore
         await using var tx = await conn.BeginTransactionAsync(ct);
         try
         {
-            var existing = await conn.ExecuteScalarAsync<Guid?>(Q.Cmd(Sql.TeamByIdempotency, new { owner = cmd.OwnerId, key = cmd.IdempotencyKey }, ct, tx));
-            if (existing is { } id) { await tx.RollbackAsync(ct); return new(CreateTeamOutcome.IdempotentReplay, id); }
+            var existing = await conn.RecordOrDefaultAsync<IdemRow>(Q.Cmd(Sql.TeamByIdempotency, new { owner = cmd.OwnerId, key = cmd.IdempotencyKey }, ct, tx));
+            if (existing is not null)
+            {
+                await tx.RollbackAsync(ct);   // the same key must not silently return a team of a DIFFERENT tournament
+                return existing.TournamentId == cmd.TournamentId ? new(CreateTeamOutcome.IdempotentReplay, existing.Id) : new(CreateTeamOutcome.IdempotencyKeyReused, null);
+            }
 
             // Row lock serialises concurrent registrations so the team limit cannot be exceeded by a race.
             var limit = await conn.ExecuteScalarAsync<int?>(Q.Cmd(Sql.TournamentLock, new { id = cmd.TournamentId }, ct, tx));
@@ -95,9 +99,11 @@ public sealed class CaptainStore : ICaptainStore
         await using var c = await _ds.OpenConnectionAsync(ct);
         if (constraint.Contains("idempotency", StringComparison.Ordinal))
         {
-            var id = await c.ExecuteScalarAsync<Guid?>(Q.Cmd(Sql.TeamByIdempotency, new { owner = cmd.OwnerId, key = cmd.IdempotencyKey }, ct));
-            return id is { } g ? new(CreateTeamOutcome.IdempotentReplay, g) : new(CreateTeamOutcome.DuplicateTeamName, null);
+            var row = await c.RecordOrDefaultAsync<IdemRow>(Q.Cmd(Sql.TeamByIdempotency, new { owner = cmd.OwnerId, key = cmd.IdempotencyKey }, ct));
+            return row is null ? new(CreateTeamOutcome.DuplicateTeamName, null)
+                : row.TournamentId == cmd.TournamentId ? new(CreateTeamOutcome.IdempotentReplay, row.Id) : new(CreateTeamOutcome.IdempotencyKeyReused, null);
         }
+        if (constraint.Contains("one_active_per_owner", StringComparison.Ordinal)) return new(CreateTeamOutcome.AlreadyRegistered, null);
         if (constraint.Contains("enrollment_normalized", StringComparison.Ordinal))
         {
             var norm = cmd.Players.Select(p => p.EnrollmentNo.Trim().ToUpperInvariant()).ToArray();
@@ -110,7 +116,7 @@ public sealed class CaptainStore : ICaptainStore
     public async Task<IReadOnlyList<CaptainTeamDto>> ListOwnedTeamsAsync(Guid ownerId, CancellationToken ct)
     {
         await using var c = await _ds.OpenConnectionAsync(ct);
-        return (await c.QueryAsync<CaptainTeamDto>(Q.Cmd(Sql.OwnedTeams, new { owner = ownerId }, ct))).AsList();
+        return (await c.RecordsAsync<CaptainTeamDto>(Q.Cmd(Sql.OwnedTeams, new { owner = ownerId }, ct))).AsList();
     }
 }
 
@@ -122,7 +128,7 @@ public sealed class PublicReadStore : IPublicReadStore
     public async Task<IReadOnlyList<PublicSportDto>> ListSportsAsync(CancellationToken ct)
     {
         await using var c = await _ds.OpenConnectionAsync(ct);
-        return (await c.QueryAsync<PublicSportDto>(Q.Cmd(Sql.PublicSports, null, ct))).AsList();
+        return (await c.RecordsAsync<PublicSportDto>(Q.Cmd(Sql.PublicSports, null, ct))).AsList();
     }
 
     public async Task<PagedResult<PublicTournamentDto>> ListTournamentsAsync(int page, int pageSize, string? status, CancellationToken ct)
@@ -130,13 +136,13 @@ public sealed class PublicReadStore : IPublicReadStore
         await using var c = await _ds.OpenConnectionAsync(ct);
         var p = new { status, size = pageSize, offset = (page - 1) * pageSize };
         var total = await c.ExecuteScalarAsync<int>(Q.Cmd(Sql.PublicTournamentCount, p, ct));
-        return new(( await c.QueryAsync<PublicTournamentDto>(Q.Cmd(Sql.PublicTournamentPage, p, ct))).AsList(), page, pageSize, total);
+        return new(( await c.RecordsAsync<PublicTournamentDto>(Q.Cmd(Sql.PublicTournamentPage, p, ct))).AsList(), page, pageSize, total);
     }
 
     public async Task<PublicTournamentDto?> GetTournamentAsync(Guid id, CancellationToken ct)
     {
         await using var c = await _ds.OpenConnectionAsync(ct);
-        return await c.QuerySingleOrDefaultAsync<PublicTournamentDto>(Q.Cmd(Sql.PublicTournamentById, new { id }, ct));
+        return await c.RecordOrDefaultAsync<PublicTournamentDto>(Q.Cmd(Sql.PublicTournamentById, new { id }, ct));
     }
 
     public async Task<PagedResult<PublicFixtureDto>> ListFixturesAsync(Guid tournamentId, int page, int pageSize, CancellationToken ct)
@@ -144,7 +150,7 @@ public sealed class PublicReadStore : IPublicReadStore
         await using var c = await _ds.OpenConnectionAsync(ct);
         var p = new { id = tournamentId, size = pageSize, offset = (page - 1) * pageSize };
         var total = await c.ExecuteScalarAsync<int>(Q.Cmd(Sql.PublicFixtureCount, p, ct));
-        return new((await c.QueryAsync<PublicFixtureDto>(Q.Cmd(Sql.PublicFixturePage, p, ct))).AsList(), page, pageSize, total);
+        return new((await c.RecordsAsync<PublicFixtureDto>(Q.Cmd(Sql.PublicFixturePage, p, ct))).AsList(), page, pageSize, total);
     }
 
     public async Task<PagedResult<PublicTeamDto>> ListTeamsAsync(string? search, int page, int pageSize, CancellationToken ct)
@@ -152,26 +158,27 @@ public sealed class PublicReadStore : IPublicReadStore
         await using var c = await _ds.OpenConnectionAsync(ct);
         var p = new { search, pattern = Q.Pattern(search), size = pageSize, offset = (page - 1) * pageSize };
         var total = await c.ExecuteScalarAsync<int>(Q.Cmd(Sql.PublicTeamCount, p, ct));
-        return new((await c.QueryAsync<PublicTeamDto>(Q.Cmd(Sql.PublicTeamPage, p, ct))).AsList(), page, pageSize, total);
+        return new((await c.RecordsAsync<PublicTeamDto>(Q.Cmd(Sql.PublicTeamPage, p, ct))).AsList(), page, pageSize, total);
     }
 
     public async Task<IReadOnlyList<PublicLeaderboardRow>> GetOverallLeaderboardAsync(CancellationToken ct)
     {
         await using var c = await _ds.OpenConnectionAsync(ct);
-        return (await c.QueryAsync<PublicLeaderboardRow>(Q.Cmd(Sql.PublicLeaderboard, null, ct))).AsList();
+        return (await c.RecordsAsync<PublicLeaderboardRow>(Q.Cmd(Sql.PublicLeaderboard, null, ct))).AsList();
     }
 
     public async Task<HomeDto> GetHomeAsync(CancellationToken ct)
     {
         await using var c = await _ds.OpenConnectionAsync(ct);
-        var stats = await c.QuerySingleAsync<PublicStatsDto>(Q.Cmd(Sql.HomeStats, null, ct));
-        var live = (await c.QueryAsync<FeedFixtureDto>(Q.Cmd(Sql.HomeLive, null, ct))).AsList();
-        var today = (await c.QueryAsync<FeedFixtureDto>(Q.Cmd(Sql.HomeToday, null, ct))).AsList();
-        var latest = (await c.QueryAsync<FeedFixtureDto>(Q.Cmd(Sql.HomeLatest, null, ct))).AsList();
-        var next = await c.QuerySingleOrDefaultAsync<FeedFixtureDto>(Q.Cmd(Sql.HomeNextUp, null, ct));
-        var standings = (await c.QueryAsync<PublicLeaderboardRow>(Q.Cmd(Sql.LeaderboardTop5, null, ct))).AsList();
-        var sports = (await c.QueryAsync<PublicSportDto>(Q.Cmd(Sql.PublicSports, null, ct))).AsList();
-        return new HomeDto(DateTime.UtcNow, stats, live, today, latest, next, standings, sports);
+        var stats = await c.RecordAsync<PublicStatsDto>(Q.Cmd(Sql.HomeStats, null, ct));
+        var live = (await c.RecordsAsync<FeedFixtureDto>(Q.Cmd(Sql.HomeLive, null, ct))).AsList();
+        var today = (await c.RecordsAsync<FeedFixtureDto>(Q.Cmd(Sql.HomeToday, null, ct))).AsList();
+        var latest = (await c.RecordsAsync<FeedFixtureDto>(Q.Cmd(Sql.HomeLatest, null, ct))).AsList();
+        var next = await c.RecordOrDefaultAsync<FeedFixtureDto>(Q.Cmd(Sql.HomeNextUp, null, ct));
+        var standings = (await c.RecordsAsync<PublicLeaderboardRow>(Q.Cmd(Sql.LeaderboardTop5, null, ct))).AsList();
+        var sports = (await c.RecordsAsync<PublicSportDto>(Q.Cmd(Sql.PublicSports, null, ct))).AsList();
+        var summaries = (await c.RecordsAsync<SportSummaryDto>(Q.Cmd(Sql.HomeSportSummaries, null, ct))).AsList();
+        return new HomeDto(DateTime.UtcNow, stats, live, today, latest, next, standings, sports, summaries);
     }
 
     public async Task<PagedResult<FeedFixtureDto>> ListFeedAsync(FeedQuery q, CancellationToken ct)
@@ -179,12 +186,12 @@ public sealed class PublicReadStore : IPublicReadStore
         await using var c = await _ds.OpenConnectionAsync(ct);
         var p = new { status = q.Status, tournament = q.TournamentId, sport = q.SportId, day = q.DayUtc?.Date, size = q.PageSize, offset = (q.Page - 1) * q.PageSize };
         var total = await c.ExecuteScalarAsync<int>(Q.Cmd(Sql.FeedCount, p, ct));
-        return new((await c.QueryAsync<FeedFixtureDto>(Q.Cmd(Sql.FeedPage, p, ct))).AsList(), q.Page, q.PageSize, total);
+        return new((await c.RecordsAsync<FeedFixtureDto>(Q.Cmd(Sql.FeedPage, p, ct))).AsList(), q.Page, q.PageSize, total);
     }
 
     public async Task<IReadOnlyList<StandingRow>> GetStandingsAsync(Guid tournamentId, CancellationToken ct)
     {
         await using var c = await _ds.OpenConnectionAsync(ct);
-        return (await c.QueryAsync<StandingRow>(Q.Cmd(Sql.Standings, new { id = tournamentId }, ct))).AsList();
+        return (await c.RecordsAsync<StandingRow>(Q.Cmd(Sql.Standings, new { id = tournamentId }, ct))).AsList();
     }
 }

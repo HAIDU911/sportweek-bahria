@@ -5,8 +5,10 @@ import { Btn } from './components/ui';
 import { AdminAudit, AdminDashboard, AdminDepartments, AdminExports, AdminParticipants, AdminTeams, AdminTournaments, AdminUsers } from './pages/admin';
 import { AuthCallbackPage, ForbiddenPage, LoginPage, NotFoundPage, VerifyEmailPage } from './pages/auth';
 import { CaptainFixtures, CaptainNotifications, CaptainOverview, CaptainTeams } from './pages/captain';
-import { OpsTeams, OpsTournamentPage, OpsTournaments } from './pages/ops';
-import { FixturesPage, HomePage, LeaderboardsPage, SportDetailPage, SportsPage, TeamsDirectoryPage, TournamentDetailPage, TournamentsPage } from './pages/public';
+import { StakeholderInsights } from './pages/insights';
+import { OpsSports, OpsTeams, OpsTournamentPage, OpsTournaments } from './pages/ops';
+import { HomePreview, HomeRouter } from './pages/home-variants';
+import { FixturesPage, LeaderboardsPage, SportDetailPage, SportsPage, TeamsDirectoryPage, TournamentDetailPage, TournamentsPage } from './pages/public';
 
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -25,7 +27,7 @@ export default function App() {
       <Routes>
         <Route path="/login" element={<LoginPage />} /><Route path="/register" element={<LoginPage register />} /><Route path="/auth/callback" element={<AuthCallbackPage />} />
         <Route element={<PublicLayout />}>
-          <Route index element={<HomePage />} />
+          <Route index element={<HomeRouter />} /><Route path="preview/:n" element={<HomePreview />} />
           <Route path="sports" element={<SportsPage />} /><Route path="sports/:id" element={<SportDetailPage />} />
           <Route path="tournaments" element={<TournamentsPage />} /><Route path="tournaments/:id" element={<TournamentDetailPage />} />
           <Route path="fixtures" element={<FixturesPage />} /><Route path="leaderboards" element={<LeaderboardsPage />} /><Route path="teams" element={<TeamsDirectoryPage />} />
@@ -35,8 +37,9 @@ export default function App() {
           <Route index element={<CaptainOverview />} /><Route path="teams" element={<CaptainTeams />} /><Route path="fixtures" element={<CaptainFixtures />} /><Route path="notifications" element={<CaptainNotifications />} />
         </Route>
         <Route path="/ops" element={<RequireRole roles={['Scorer']}><WorkspaceLayout kind="ops" /></RequireRole>}>
-          <Route index element={<OpsTournaments />} /><Route path="teams" element={<OpsTeams />} /><Route path="tournaments/:id" element={<OpsTournamentPage />} />
+          <Route index element={<OpsTournaments />} /><Route path="teams" element={<OpsTeams />} /><Route path="sports" element={<OpsSports />} /><Route path="tournaments/:id" element={<OpsTournamentPage />} />
         </Route>
+        <Route path="/insights" element={<RequireRole roles={['Stakeholder', 'Admin']}><WorkspaceLayout kind="stakeholder" /></RequireRole>}><Route index element={<StakeholderInsights />} /></Route>
         <Route path="/workspace" element={<RequireRole roles={['Admin']}><WorkspaceLayout kind="admin" /></RequireRole>}>
           <Route index element={<Navigate to="dashboard" replace />} /><Route path="dashboard" element={<AdminDashboard />} />
           <Route path="users" element={<AdminUsers />} /><Route path="participants" element={<AdminParticipants />} /><Route path="teams" element={<AdminTeams />} />

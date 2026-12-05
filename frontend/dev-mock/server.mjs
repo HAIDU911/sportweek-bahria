@@ -57,9 +57,20 @@ const audit = [
   ['admin.user.viewed', 'profile', 'u-captain'], ['admin.export.users', 'export', null], ['ops.result.recorded', 'fixture', m1.id], ['auth.role_changed', 'profile', 'u-scorer'], ['ops.team.approved', 'team', futTeams[0].id], ['auth.profile_created', 'profile', 'u-captain'],
 ].map(([action, entityType, entityId], i) => ({ id: uid(), occurredAtUtc: at(-i * 2 - 0.5), actorId: 'u-admin', actorName: i === 2 || i === 4 ? 'Scorer Desk' : 'Admin User', actorRole: i === 2 || i === 4 ? 'Scorer' : 'Admin', action, entityType, entityId, correlationId: uid().replace(/-/g, '').slice(0, 16), result: 'success', metadataJson: JSON.stringify({ rows: 12, sensitive: false }) }));
 
+// A match for Badminton scheduled tomorrow 16:00 campus time (UTC+5 → 11:00 UTC) so the "Next match: Tomorrow" state is visible.
+{ const bt = teams.filter((t) => t.tournamentId === T.bad.id); const d = new Date(now + 24 * H); d.setUTCHours(11, 0, 0, 0);
+  fixtures.push({ id: uid(), tournamentId: T.bad.id, round: 1, slot: 1, isThirdPlace: false, status: 'Scheduled', homeTeamId: bt[0].id, awayTeamId: bt[1].id, homeScore: null, awayScore: null, winnerTeamId: null, venue: 'Hall 2', startsAtUtc: d.toISOString(), endsAtUtc: new Date(d.getTime() + H).toISOString(), version: 1, livePeriod: null, liveClock: null }); }
+
 // ---------- helpers
 const tname = (id) => teams.find((t) => t.id === id);
 const feed = (f) => { const h = tname(f.homeTeamId), a = tname(f.awayTeamId), t = tournaments.find((x) => x.id === f.tournamentId); return { id: f.id, tournamentId: f.tournamentId, tournamentName: t.name, sportName: t.sportName, round: f.round, slot: f.slot, isThirdPlace: f.isThirdPlace, status: f.status, homeTeam: h?.name ?? null, homeDepartment: h?.department ?? null, awayTeam: a?.name ?? null, awayDepartment: a?.department ?? null, homeScore: f.homeScore, awayScore: f.awayScore, winnerTeam: tname(f.winnerTeamId)?.name ?? null, venue: f.venue, startsAtUtc: f.startsAtUtc, livePeriod: f.livePeriod, liveClock: f.liveClock }; };
+const sportSummaries = () => sports.filter((x) => x.active !== false).map((sp) => {
+  const ts = tournaments.filter((t) => t.sportId === sp.id && t.status !== 'Draft'); const ids = new Set(ts.map((t) => t.id)); const fs = fixtures.filter((f) => ids.has(f.tournamentId));
+  const nowD = Date.now(); const nx = fs.filter((f) => ['Scheduled', 'Ready'].includes(f.status) && f.startsAtUtc && new Date(f.startsAtUtc).getTime() > nowD).sort((a, b) => a.startsAtUtc.localeCompare(b.startsAtUtc))[0];
+  const today = new Date().toDateString();
+  return { sportId: sp.id, sportName: sp.name, slug: sp.slug, description: sp.description, teamsApproved: teams.filter((t) => ids.has(t.tournamentId) && t.status === 'Approved').length, tournaments: ts.length, registrationOpen: ts.filter((t) => t.status === 'RegistrationOpen').length,
+    liveNow: fs.filter((f) => f.status === 'Live').length, todayCount: fs.filter((f) => f.startsAtUtc && new Date(f.startsAtUtc).toDateString() === today).length, nextMatchAtUtc: nx?.startsAtUtc ?? null, nextMatchLabel: nx ? `${tname(nx.homeTeamId)?.name ?? 'TBD'} vs ${tname(nx.awayTeamId)?.name ?? 'TBD'}` : null };
+});
 const publicFixtures = () => fixtures.filter((f) => tournaments.find((t) => t.id === f.tournamentId).status !== 'Draft');
 const paged = (arr, q) => { const page = Math.max(1, +q.get('page') || 1), size = Math.min(100, +q.get('pageSize') || 25); return { items: arr.slice((page - 1) * size, page * size), page, pageSize: size, totalCount: arr.length, totalPages: Math.ceil(arr.length / size) }; };
 const mask = (e) => { const i = e.lastIndexOf('@'); return `${e.slice(0, Math.min(2, i))}***${e.slice(i)}`; };
@@ -76,23 +87,26 @@ const readBody = (req) => new Promise((r) => { let d = ''; req.on('data', (c) =>
 
 http.createServer(async (req, res) => {
   const origin = req.headers.origin ?? '*';
-  const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, Idempotency-Key, X-Correlation-Id', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Expose-Headers': 'Content-Disposition, Retry-After, X-Correlation-Id' };
+  const cors = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'Authorization, Content-Type, Idempotency-Key, X-Correlation-Id, X-Active-Role', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Expose-Headers': 'Content-Disposition, Retry-After, X-Correlation-Id' };
   for (const [k, v] of Object.entries(cors)) res.setHeader(k, v);
   if (req.method === 'OPTIONS') return send(res, 204);
   const url = new URL(req.url, `http://${req.headers.host}`); const q = url.searchParams; const path = url.pathname; const m = req.method;
   const tok = (req.headers.authorization ?? '').replace('Bearer ', '');
-  const me = { 'mock-admin': users[0], 'mock-scorer': users[1], 'mock-captain': users[2] }[tok];
+  const baseMe = { 'mock-admin': users[0], 'mock-scorer': users[1], 'mock-captain': users[2], 'mock-stakeholder': { ...users[0], id: 'u-stake', displayName: 'Faculty Observer', role: 'Stakeholder' }, 'mock-dual': { ...users[0], id: 'u-dual', displayName: 'Ali Haider', email: 'alihaiderabc43@gmail.com' } }[tok];
+  const allowedRoles = tok === 'mock-dual' ? ['Admin', 'Scorer'] : baseMe ? [baseMe.role] : [];
+  const asked = req.headers['x-active-role'];
+  const me = baseMe && { ...baseMe, role: allowedRoles.includes(asked) ? asked : allowedRoles[0] };
   const need = (...roles) => { if (!me) { err(res, 401, 'unauthorized', 'Your session has expired. Please sign in again.'); return false; } if (!roles.includes(me.role)) { err(res, 403, 'forbidden', 'You do not have access to this.'); return false; } return true; };
   const body = m === 'POST' ? await readBody(req) : {};
   let g;
   try {
     if (path === '/health') return send(res, 200, { status: 'Healthy' });
     // ---- public
-    if (path === '/api/public/sports') return send(res, 200, sports.map(({ min, max, ...s }) => s));
+    if (path === '/api/public/sports') return send(res, 200, sports.filter((x) => x.active !== false).map(({ min, max, ...s }) => s));
     if (path === '/api/public/home') {
       const pf = publicFixtures().map(feed); const today = pf.filter((f) => f.startsAtUtc && new Date(f.startsAtUtc).toDateString() === new Date().toDateString()).sort((a, b) => a.startsAtUtc.localeCompare(b.startsAtUtc));
       return send(res, 200, { generatedAtUtc: new Date().toISOString(), stats: { sportsActive: 6, teamsApproved: teams.filter((t) => t.status === 'Approved').length, matchesPlayed: fixtures.filter((f) => ['Completed', 'Walkover'].includes(f.status)).length, departments: new Set(teams.filter((t) => t.status === 'Approved').map((t) => t.department)).size, liveNow: pf.filter((f) => f.status === 'Live').length },
-        live: pf.filter((f) => f.status === 'Live'), today, latest: pf.filter((f) => f.status === 'Completed').slice(-3).reverse(), nextUp: pf.filter((f) => f.status === 'Scheduled' && new Date(f.startsAtUtc) > new Date()).sort((a, b) => a.startsAtUtc.localeCompare(b.startsAtUtc))[0] ?? null, standings: leaderboard().slice(0, 5), sports: sports.map(({ min, max, ...s }) => s) });
+        live: pf.filter((f) => f.status === 'Live'), today, latest: pf.filter((f) => f.status === 'Completed').slice(-3).reverse(), nextUp: pf.filter((f) => f.status === 'Scheduled' && new Date(f.startsAtUtc) > new Date()).sort((a, b) => a.startsAtUtc.localeCompare(b.startsAtUtc))[0] ?? null, standings: leaderboard().slice(0, 5), sports: sports.map(({ min, max, ...s }) => s), sportSummaries: sportSummaries() });
     }
     if (path === '/api/public/fixtures') { let a = publicFixtures().map(feed); if (q.get('status')) a = a.filter((f) => f.status === q.get('status') || (q.get('status') === 'Scheduled' && f.status === 'Ready')); if (q.get('tournamentId')) a = a.filter((f) => f.tournamentId === q.get('tournamentId')); if (q.get('sportId')) a = a.filter((f) => sports.find((s) => s.id === q.get('sportId'))?.name === f.sportName); return send(res, 200, paged(a, q)); }
     if (path === '/api/public/tournaments') { let a = tournaments.filter((t) => t.status !== 'Draft').map(pubT); if (q.get('status')) a = a.filter((t) => t.status === q.get('status')); return send(res, 200, paged(a, q)); }
@@ -102,7 +116,9 @@ http.createServer(async (req, res) => {
     if (path === '/api/public/teams') { let a = teams.filter((t) => t.status === 'Approved').map((t) => ({ id: t.id, name: t.name, department: t.department, sportName: tournaments.find((x) => x.id === t.tournamentId).sportName, tournamentName: tournaments.find((x) => x.id === t.tournamentId).name })); const s = q.get('search')?.toLowerCase(); if (s) a = a.filter((t) => t.name.toLowerCase().includes(s) || t.department.toLowerCase().includes(s)); return send(res, 200, paged(a, q)); }
     if (path === '/api/public/leaderboards/overall') return send(res, 200, leaderboard());
     // ---- identity
-    if (path === '/api/me') { if (!need('Captain', 'Scorer', 'Admin')) return; return send(res, 200, { id: me.id, email: me.email, displayName: me.displayName, role: me.role, emailVerified: me.emailVerified }); }
+    if (path === '/api/me') { if (!need('Captain', 'Scorer', 'Admin', 'Stakeholder')) return; return send(res, 200, { id: me.id, email: me.email, displayName: me.displayName, role: me.role, emailVerified: me.emailVerified, allowedRoles }); }
+    if (path === '/api/insights/summary') { if (!need('Stakeholder', 'Admin')) return; const dep = Object.entries(Object.groupBy(players, (p) => p.department)).map(([name, v]) => ({ name, count: v.length })).sort((a, b) => b.count - a.count);
+      return send(res, 200, { generatedAtUtc: new Date().toISOString(), totalTeams: teams.length, approvedTeams: teams.filter((t) => t.status === 'Approved').length, pendingTeams: teams.filter((t) => t.status === 'Pending').length, totalParticipants: players.length, totalTournaments: tournaments.length, participantsByDepartment: dep, registrationsPerDay: Array.from({ length: 10 }, (_, i) => ({ dayUtc: at(-24 * (9 - i)), count: [1, 3, 2, 6, 4, 8, 5, 9, 4, 7][i] })) }); }
     // ---- captain
     if (path.startsWith('/api/captain')) {
       if (!need('Captain')) return;
@@ -122,6 +138,10 @@ http.createServer(async (req, res) => {
     // ---- operator desk
     if (path.startsWith('/api/ops')) {
       if (!need('Scorer')) return;
+      if (path === '/api/ops/sports' && m === 'GET') return send(res, 200, sports.map((x) => ({ id: x.id, name: x.name, slug: x.slug, description: x.description, minPlayers: x.min, maxPlayers: x.max, isActive: x.active !== false, tournamentCount: tournaments.filter((t) => t.sportId === x.id).length, teamCount: teams.filter((t) => ['Pending', 'Approved'].includes(t.status) && tournaments.find((tt) => tt.id === t.tournamentId)?.sportId === x.id).length })));
+      if (path === '/api/ops/sports' && m === 'POST') { if (!body.name || body.name.trim().length < 2) return err(res, 400, 'validation_failed', 'One or more fields are invalid.', { name: ['Name must be 2–40 characters and contain letters or digits.'] }); if (sports.some((x) => x.name.toLowerCase() === body.name.trim().toLowerCase())) return err(res, 409, 'sport.duplicate', 'A sport with this name already exists.'); const x = { id: uid(), name: body.name.trim(), slug: body.name.trim().toLowerCase().replace(/ /g, '-'), description: body.description, min: body.minPlayers, max: body.maxPlayers }; sports.push(x); return send(res, 201, { id: x.id }); }
+      if ((g = path.match(/^\/api\/ops\/sports\/([^/]+)(\/delete)?$/)) && m === 'POST') { const x = sports.find((y) => y.id === g[1]); if (!x) return err(res, 404, 'not_found', 'Sport not found.'); if (g[2]) { if (tournaments.some((t) => t.sportId === x.id)) return err(res, 422, 'sport.in_use', "This sport has tournaments, so it can't be deleted. Deactivate it instead to hide it."); sports.splice(sports.indexOf(x), 1); return send(res, 200, true); } Object.assign(x, { name: body.name, description: body.description, min: body.minPlayers, max: body.maxPlayers, active: body.isActive }); return send(res, 200, true); }
+      if ((g = path.match(/^\/api\/ops\/tournaments\/([^/]+)\/delete$/))) { const t = tournaments.find((x) => x.id === g[1]); if (!t) return err(res, 404, 'not_found', 'Tournament not found.'); if (t.status !== 'Draft' || teams.some((x) => x.tournamentId === t.id)) return err(res, 422, 'tournament.in_use', 'Only a draft tournament with no teams or fixtures can be deleted. Use Cancel for anything that has started.'); tournaments.splice(tournaments.indexOf(t), 1); return send(res, 200, true); }
       if (path === '/api/ops/tournaments' && m === 'GET') return send(res, 200, tournaments.map((t) => ({ id: t.id, name: t.name, sportName: t.sportName, status: t.status, teamLimit: t.teamLimit, approvedTeams: teams.filter((x) => x.tournamentId === t.id && x.status === 'Approved').length, pendingTeams: teams.filter((x) => x.tournamentId === t.id && x.status === 'Pending').length, fixturesTotal: fixtures.filter((f) => f.tournamentId === t.id).length, fixturesResolved: fixtures.filter((f) => ['Completed', 'Walkover', 'Bye'].includes(f.status) && f.tournamentId === t.id).length })));
       if (path === '/api/ops/tournaments' && m === 'POST') { if (!body.name || body.name.trim().length < 3) return err(res, 400, 'validation_failed', 'One or more fields are invalid.', { name: ['Name must be 3–80 characters.'] }); const t = tour(body.name, sports.find((s) => s.id === body.sportId).name, 'Draft', { teamLimit: body.teamLimit }); tournaments.push(t); return send(res, 201, { id: t.id }); }
       if ((g = path.match(/^\/api\/ops\/tournaments\/([^/]+)\/status$/))) { const t = tournaments.find((x) => x.id === g[1]); t.status = body.status; t.registrationOpen = body.status === 'RegistrationOpen'; return send(res, 200, body.status); }

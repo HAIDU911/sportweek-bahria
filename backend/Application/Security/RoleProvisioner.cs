@@ -17,14 +17,26 @@ public sealed class RoleProvisioner
         _admins = Normalize(admins); _scorers = Normalize(scorers); _stakeholders = Normalize(stakeholders);
     }
 
-    public RoleAssignment Resolve(string email)
+    /// <summary>The primary (highest-privilege) role. Used as the account's default and stored on the profile.</summary>
+    public RoleAssignment Resolve(string email) => ResolveAll(email)[0];
+
+    /// <summary>
+    /// Every role this address is allowed to act as, highest first. One person may be listed under several roles (e.g. a single
+    /// organiser testing alone); they still act as exactly ONE role per request — see <see cref="ActiveRole"/>.
+    /// </summary>
+    public IReadOnlyList<RoleAssignment> ResolveAll(string email)
     {
-        var e = Canonical(email);
-        if (_admins.Contains(e)) return new(UserRole.Admin, "allowlist:admin");
-        if (_scorers.Contains(e)) return new(UserRole.Scorer, "allowlist:scorer");
-        if (_stakeholders.Contains(e)) return new(UserRole.Stakeholder, "allowlist:stakeholder");
-        return new(UserRole.Captain, "default:captain");
+        var e = Canonical(email); var list = new List<RoleAssignment>();
+        if (_admins.Contains(e)) list.Add(new(UserRole.Admin, "allowlist:admin"));
+        if (_scorers.Contains(e)) list.Add(new(UserRole.Scorer, "allowlist:scorer"));
+        if (_stakeholders.Contains(e)) list.Add(new(UserRole.Stakeholder, "allowlist:stakeholder"));
+        if (list.Count == 0) list.Add(new(UserRole.Captain, "default:captain"));
+        return list;
     }
+
+    /// <summary>Addresses present in more than one list (startup warning: probably intentional for solo testing, wrong for production).</summary>
+    public IReadOnlyList<string> AddressesInMultipleLists() =>
+        _admins.Concat(_scorers).Concat(_stakeholders).GroupBy(x => x).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
 
     /// <summary>Lowercase + trim. For Gmail, dots and +tags are ignored so aliases cannot dodge allowlists or duplicate accounts.</summary>
     public static string Canonical(string email)
@@ -61,4 +73,11 @@ public sealed class EmailDomainPolicy
         if (at <= 0) return false;
         return _domains.Contains(email!.Trim()[(at + 1)..].ToLowerInvariant());
     }
+}
+
+/// <summary>Chooses which allowed role a request acts as. A client may only NARROW to a role the server already allows for that email.</summary>
+public static class ActiveRole
+{
+    public static UserRole Choose(IReadOnlyCollection<UserRole> allowed, string? requested, UserRole primary) =>
+        !string.IsNullOrWhiteSpace(requested) && Enum.TryParse<UserRole>(requested.Trim(), true, out var r) && Enum.IsDefined(r) && allowed.Contains(r) ? r : primary;
 }
